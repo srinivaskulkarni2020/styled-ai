@@ -20,9 +20,10 @@ export interface OutfitOptions {
   outfitCount: number;
 }
 
+// Export for unit testing
 // Extract the FIRST complete JSON object by tracking brace depth.
 // This handles the case where Claude adds explanation text after the closing }.
-function extractFirstJsonObject(text: string): string | null {
+export function extractFirstJsonObject(text: string): string | null {
   let depth = 0;
   let inString = false;
   let escape = false;
@@ -198,12 +199,69 @@ EXACT OUTPUT FORMAT:
   return itemProducts;
 }
 
-// ─── Image generation (on-demand only) ───────────────────────────────────────
+// ─── Image prompt builder ─────────────────────────────────────────────────────
+// Exported for unit testing.
+// Builds a rich, contextual image prompt from outfit data + original user prompt.
+// The user prompt carries critical context: location, occasion, season, style —
+// all of which affect the ideal background and setting of the photograph.
+
+// Sanitize demographic descriptions to avoid content-moderation flags.
+// "teenage girl" → "young woman"; specific ages → "young".
+function sanitizeTargetProfile(raw: string): string {
+  return raw
+    .replace(/\b(teen|teens|teenager|teenagers|teenage)\b/gi, "young")
+    .replace(/\b(girl)\b/gi, "woman")
+    .replace(/\b(boy)\b/gi, "man")
+    .replace(/\b1[3-9]-year-old\b/gi, "young");
+}
+
+export function buildImagePrompt(outfit: Record<string, unknown>, userPrompt: string): string {
+  const rawProfile = (outfit.targetProfile as string | undefined) ?? "young Indian person";
+  const targetProfile = sanitizeTargetProfile(rawProfile);
+  const title = (outfit.outfitTitle as string | undefined) ?? "Indian fashion outfit";
+  const desc = (outfit.styleDescription as string | undefined) ?? "";
+  const occasion = (outfit.occasion as string | undefined) ?? "";
+  const items = (outfit.items as Record<string, unknown>[] | undefined) ?? [];
+
+  // Per-item descriptions give the image AI visual accuracy for each piece
+  const topItem = items.find((i) => (i.id as string) === "top");
+  const bottomItem = items.find((i) => (i.id as string) === "bottom");
+  const footwearItem = items.find((i) => (i.id as string) === "footwear");
+
+  const clothingParts = [
+    topItem?.description as string | undefined,
+    bottomItem?.description as string | undefined,
+    footwearItem?.description as string | undefined,
+  ].filter(Boolean);
+
+  const clothingDesc = clothingParts.length > 0
+    ? clothingParts.join("; ")
+    : title;
+
+  // The original user prompt drives the setting:
+  //   "Himachal Pradesh trip" → mountains/nature backdrop
+  //   "Mumbai date night" → city lights / restaurant
+  //   "beach party" → sandy beach setting
+  //   "office casual" → modern office / urban street
+  //   "wedding guest" → festive hall / garden ceremony
+  return [
+    `Professional Indian fashion photograph.`,
+    `Subject: ${targetProfile}.`,
+    `Wearing: ${clothingDesc}.`,
+    desc ? `Style: ${desc}.` : "",
+    occasion ? `Occasion: ${occasion}.` : "",
+    `Style request context: "${userPrompt}".`,
+    `Set the background and atmosphere to visually match the location, occasion, and mood from the style request.`,
+    `Full body shot. High fashion editorial quality. Sharp focus, natural lighting.`,
+  ].filter(Boolean).join(" ");
+}
+
+// ─── Image generation ─────────────────────────────────────────────────────────
 
 export async function generateOutfitImage(imagePrompt: string): Promise<string | null> {
   try {
-    const fullPrompt = `Indian fashion editorial photo. ${imagePrompt}. Professional lighting, clean white background, magazine quality.`;
-    const buffer = await generateImageBuffer(fullPrompt, "1024x1024");
+    // No hardcoded background — imagePrompt already specifies the right setting
+    const buffer = await generateImageBuffer(imagePrompt, "1024x1024");
     return `data:image/png;base64,${buffer.toString("base64")}`;
   } catch (err) {
     console.error("Image generation failed:", err);

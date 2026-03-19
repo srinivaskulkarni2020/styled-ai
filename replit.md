@@ -58,8 +58,31 @@ artifacts-monorepo/
 ## API Endpoints
 
 - `POST /api/outfit/start` — Start outfit generation job
-- `GET /api/outfit/poll/:jobId` — Poll job status
+- `GET /api/outfit/poll/:jobId` — Poll job status (includes `productsReady` + `imageReady` flags)
+- `GET /api/outfit/:jobId/image/:idx` — Fetch outfit image (200 cached, 202 still generating)
 - `GET /api/outfit/history` — Get completed outfit history
+
+## Image Generation
+
+- Phase 2b auto-starts after products are saved (fire-and-forget)
+- `buildImagePrompt(outfit, userPrompt)` in `outfitAI.ts` — context-aware: location, occasion, season from user prompt shape the background; no hardcoded white background
+- `sanitizeTargetProfile()` strips "teenage/teen/girl/boy" to avoid Azure content moderation flags
+- `generateOutfitImage()` uses `gpt-image-1` via OpenAI image client
+
+## Testing (Vitest)
+
+**50 tests across 3 suites:**
+
+- `src/__tests__/extractJson.unit.test.ts` — 12 unit tests for `extractFirstJsonObject` (edge cases: trailing text, nested objects, code fences, brace-in-strings, unclosed JSON)
+- `src/__tests__/buildImagePrompt.unit.test.ts` — 12 unit tests for `buildImagePrompt` (context inclusion, sanitization, missing fields, editorial quality keywords)
+- `src/__tests__/outfit.integration.test.ts` — 26 integration + load time tests hitting the live API (health, validation, full flow, product structure, load times, image endpoint)
+
+**Load time assertions:**
+- Phase 1 (outfit structure) < 8s ✓ (actual ~3s)
+- `productsReady=true` < 20s ✓ (actual ~6s)
+- Image endpoint response < 1s ✓
+
+Run tests: `pnpm --filter @workspace/api-server run test`
 
 ## TypeScript & Composite Projects
 

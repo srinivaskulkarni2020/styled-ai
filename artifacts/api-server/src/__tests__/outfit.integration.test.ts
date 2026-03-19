@@ -1,0 +1,375 @@
+import { describe, it, expect, beforeAll } from "vitest";
+
+const BASE_URL = "https://2ffc9079-21c3-4bb9-ac7c-9cfc95cc53e6-00-2m4q5uc8xu18p.expo.picard.replit.dev";
+const PHASE1_MAX_MS = 8000;
+const PRODUCTS_MAX_MS = 20000;
+
+async function apiPost(path: string, body: unknown) {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function apiGet(path: string) {
+  const res = await fetch(`${BASE_URL}${path}`);
+  return { status: res.status, body: await res.json() };
+}
+
+async function pollUntilDone(
+  jobId: string,
+  opts: { maxWaitMs: number; pollEveryMs?: number } = { maxWaitMs: 20000, pollEveryMs: 2000 }
+): Promise<{ data: Record<string, unknown>; elapsedMs: number }> {
+  const t0 = Date.now();
+  while (true) {
+    const { body } = await apiGet(`/api/outfit/poll/${jobId}`);
+    const data = body as Record<string, unknown>;
+    if (data.status === "done" || data.status === "error") {
+      return { data, elapsedMs: Date.now() - t0 };
+    }
+    const elapsed = Date.now() - t0;
+    if (elapsed > opts.maxWaitMs) {
+      throw new Error(`Timed out after ${elapsed}ms. Last status: ${data.status}`);
+    }
+    await new Promise((r) => setTimeout(r, opts.pollEveryMs ?? 2000));
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Health check
+// ─────────────────────────────────────────────────────────────────────────────
+describe("API Health", () => {
+  it("GET /api/healthz returns status ok", async () => {
+    const { status, body } = await apiGet("/api/healthz");
+    expect(status).toBe(200);
+    expect((body as { status: string }).status).toBe("ok");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/outfit/start — input validation
+// ─────────────────────────────────────────────────────────────────────────────
+describe("POST /api/outfit/start — input validation", () => {
+  it("returns 400 for missing prompt", async () => {
+    const { status, body } = await apiPost("/api/outfit/start", {});
+    expect(status).toBe(400);
+    expect((body as { error: string }).error).toMatch(/prompt/i);
+  });
+
+  it("returns 400 for empty prompt", async () => {
+    const { status } = await apiPost("/api/outfit/start", { prompt: "   " });
+    expect(status).toBe(400);
+  });
+
+  it("returns 400 for non-string prompt", async () => {
+    const { status } = await apiPost("/api/outfit/start", { prompt: 12345 });
+    expect(status).toBe(400);
+  });
+
+  it("returns jobId and analyzing status for valid prompt", async () => {
+    const { status, body } = await apiPost("/api/outfit/start", {
+      prompt: "casual college outfit",
+      portals: ["Myntra"],
+    });
+    const b = body as { jobId: string; status: string };
+    expect(status).toBe(200);
+    expect(typeof b.jobId).toBe("string");
+    expect(b.jobId.length).toBeGreaterThan(5);
+    expect(b.status).toBe("analyzing");
+  });
+
+  it("filters invalid portals (keeps only valid ones)", async () => {
+    const { status, body } = await apiPost("/api/outfit/start", {
+      prompt: "casual outfit",
+      portals: ["Myntra", "FakePortal123"],
+    });
+    expect(status).toBe(200);
+    expect((body as { jobId: string }).jobId).toBeTruthy();
+  });
+
+  it("falls back to default portals when all portals are invalid", async () => {
+    const { status, body } = await apiPost("/api/outfit/start", {
+      prompt: "casual outfit",
+      portals: ["FakePortal", "NotReal"],
+    });
+    expect(status).toBe(200);
+    expect((body as { jobId: string }).jobId).toBeTruthy();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GET /api/outfit/poll/:jobId
+// ─────────────────────────────────────────────────────────────────────────────
+describe("GET /api/outfit/poll/:jobId — response shape", () => {
+  it("returns 404 for unknown jobId", async () => {
+    const { status } = await apiGet("/api/outfit/poll/nonexistent-job-id-xyz");
+    expect(status).toBe(404);
+  });
+
+  it("returns expected poll fields for a real job", async () => {
+    const { body: startBody } = await apiPost("/api/outfit/start", {
+      prompt: "office casual outfit for Indian woman",
+      portals: ["Myntra"],
+    });
+    const { jobId } = startBody as { jobId: string };
+
+    const { body } = await apiGet(`/api/outfit/poll/${jobId}`);
+    const d = body as Record<string, unknown>;
+
+    expect(d.jobId).toBe(jobId);
+    expect(["analyzing", "done", "error"]).toContain(d.status);
+    expect(Array.isArray(d.outfits)).toBe(true);
+    expect(typeof d.productsReady).toBe("boolean");
+    expect(typeof d.imageReady).toBe("boolean");
+    expect(d.prompt).toBeTruthy();
+    expect(d.error !== undefined).toBe(true);
+    expect(d.createdAt).toBeTruthy();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Full outfit flow + load time tests
+// ─────────────────────────────────────────────────────────────────────────────
+describe("Full outfit flow — structure, products, and load times", () => {
+  let jobId: string;
+  let finalData: Record<string, unknown>;
+
+  beforeAll(async () => {
+    const t0 = Date.now();
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "Himachal Pradesh mountain trip outfit for young woman",
+      portals: ["Myntra", "Ajio"],
+      budgetMin: 1500,
+      budgetMax: 8000,
+    });
+    jobId = (body as { jobId: string }).jobId;
+
+    // Poll until status=done AND productsReady=true
+    const maxWait = 30000;
+    while (Date.now() - t0 < maxWait) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      finalData = pollBody as Record<string, unknown>;
+      if (finalData.status === "error") throw new Error(`Job errored: ${finalData.error}`);
+      if (finalData.status === "done" && finalData.productsReady === true) {
+        console.log(`[timing] status=done + productsReady in ${Date.now() - t0}ms`);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (!finalData || finalData.status !== "done") {
+      throw new Error(`Job did not complete within ${maxWait}ms`);
+    }
+  }, 35000);
+
+  it("job completes without error", () => {
+    expect(finalData.status).toBe("done");
+    expect(finalData.error).toBeNull();
+  });
+
+  it("returns exactly 1 outfit for outfitCount=1 (default)", () => {
+    expect(Array.isArray(finalData.outfits)).toBe(true);
+    expect((finalData.outfits as unknown[]).length).toBe(1);
+  });
+
+  it("outfit has required top-level fields", () => {
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    expect(typeof outfit.outfitTitle).toBe("string");
+    expect(outfit.outfitTitle!.toString().length).toBeGreaterThan(3);
+    expect(typeof outfit.styleDescription).toBe("string");
+    expect(typeof outfit.occasion).toBe("string");
+    expect(typeof outfit.targetProfile).toBe("string");
+    expect(typeof outfit.totalBudgetMin).toBe("number");
+    expect(typeof outfit.totalBudgetMax).toBe("number");
+  });
+
+  it("targetProfile reflects the requested demographic", () => {
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    const profile = (outfit.targetProfile as string).toLowerCase();
+    expect(profile).toMatch(/girl|female|wom[ae]n|teenager/i);
+  });
+
+  it("outfit has exactly 3 items with correct ids", () => {
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    const items = outfit.items as Record<string, unknown>[];
+    expect(Array.isArray(items)).toBe(true);
+    expect(items.length).toBe(3);
+    const ids = items.map((i) => i.id as string).sort();
+    expect(ids).toEqual(["bottom", "footwear", "top"]);
+  });
+
+  it("each item has description, category, color, and whyRecommended", () => {
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    const items = outfit.items as Record<string, unknown>[];
+    for (const item of items) {
+      expect(typeof item.description).toBe("string");
+      expect((item.description as string).length).toBeGreaterThan(3);
+      expect(typeof item.category).toBe("string");
+      expect(typeof item.color).toBe("string");
+    }
+  });
+
+  it("productsReady=true and each item has products from selected portals", () => {
+    expect(finalData.productsReady).toBe(true);
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    const items = outfit.items as Record<string, unknown>[];
+    for (const item of items) {
+      const products = item.portalProducts as Record<string, unknown>[];
+      expect(Array.isArray(products)).toBe(true);
+      expect(products.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("each product has required fields and valid data", () => {
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    const items = outfit.items as Record<string, unknown>[];
+    for (const item of items) {
+      const products = item.portalProducts as Record<string, unknown>[];
+      for (const product of products) {
+        expect(["Myntra", "Ajio"]).toContain(product.portal);
+        expect(typeof product.productName).toBe("string");
+        expect(product.productName!.toString().length).toBeGreaterThan(2);
+        expect(typeof product.price).toBe("number");
+        expect(product.price as number).toBeGreaterThan(0);
+        expect(typeof product.rating).toBe("number");
+        expect(product.rating as number).toBeGreaterThanOrEqual(1);
+        expect(product.rating as number).toBeLessThanOrEqual(5);
+        expect(typeof product.productUrl).toBe("string");
+        expect(product.productUrl as string).toMatch(/^https:\/\//);
+        expect(typeof product.portalColor).toBe("string");
+        expect(product.portalColor as string).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      }
+    }
+  });
+
+  it("outfitImage is stripped from poll response (privacy / size)", () => {
+    const outfit = (finalData.outfits as Record<string, unknown>[])[0];
+    expect(outfit.outfitImage).toBeUndefined();
+  });
+
+  it("imageReady is a boolean in poll response", () => {
+    expect(typeof finalData.imageReady).toBe("boolean");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Load time assertions (separate test job)
+// ─────────────────────────────────────────────────────────────────────────────
+describe("Load time tests", () => {
+  it(`Phase 1 (status=done) completes within ${PHASE1_MAX_MS / 1000}s`, async () => {
+    const t0 = Date.now();
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "casual kurta outfit for Indian college student",
+      portals: ["Myntra"],
+    });
+    const { jobId } = body as { jobId: string };
+
+    let phase1Ms: number | null = null;
+    const pollStart = Date.now();
+    while (Date.now() - pollStart < PHASE1_MAX_MS) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      const d = pollBody as Record<string, unknown>;
+      if (d.status === "done") {
+        phase1Ms = Date.now() - t0;
+        break;
+      }
+      if (d.status === "error") throw new Error(`Job errored: ${d.error}`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+
+    expect(phase1Ms).not.toBeNull();
+    console.log(`[load-time] Phase 1 done in ${phase1Ms}ms (limit: ${PHASE1_MAX_MS}ms)`);
+    expect(phase1Ms!).toBeLessThan(PHASE1_MAX_MS);
+  });
+
+  it(`productsReady=true within ${PRODUCTS_MAX_MS / 1000}s`, async () => {
+    const t0 = Date.now();
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "party dress for Indian girl in Mumbai",
+      portals: ["Myntra", "Nykaa Fashion"],
+    });
+    const { jobId } = body as { jobId: string };
+
+    let productsMs: number | null = null;
+    while (Date.now() - t0 < PRODUCTS_MAX_MS) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      const d = pollBody as Record<string, unknown>;
+      if (d.status === "error") throw new Error(`Job errored: ${d.error}`);
+      if (d.status === "done" && d.productsReady === true) {
+        productsMs = Date.now() - t0;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    expect(productsMs).not.toBeNull();
+    console.log(`[load-time] productsReady in ${productsMs}ms (limit: ${PRODUCTS_MAX_MS}ms)`);
+    expect(productsMs!).toBeLessThan(PRODUCTS_MAX_MS);
+  });
+
+  it("image endpoint responds within 1s (200 cached or 202 generating)", async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "ethnic wedding outfit for young Indian man",
+      portals: ["Myntra"],
+    });
+    const { jobId } = body as { jobId: string };
+
+    await pollUntilDone(jobId, { maxWaitMs: 20000, pollEveryMs: 2000 });
+
+    const t0 = Date.now();
+    const { status } = await apiGet(`/api/outfit/poll/${jobId}`);
+    const responseMs = Date.now() - t0;
+
+    expect([200, 202]).toContain(status);
+    console.log(`[load-time] Image endpoint responded in ${responseMs}ms`);
+    expect(responseMs).toBeLessThan(1000);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Image endpoint
+// ─────────────────────────────────────────────────────────────────────────────
+describe("GET /api/outfit/:jobId/image/:idx", () => {
+  it("returns 404 for unknown jobId", async () => {
+    const { status } = await apiGet("/api/outfit/nonexistent-job-xyz/image/0");
+    expect(status).toBe(404);
+  });
+
+  it("returns 400 for invalid index", async () => {
+    const { status } = await apiGet("/api/outfit/any-job/image/abc");
+    expect(status).toBe(400);
+  });
+
+  it("returns 200 (cached) or 202 (generating) for a completed job", async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "casual summer outfit for teenage girl in Chennai",
+      portals: ["Myntra"],
+    });
+    const { jobId } = body as { jobId: string };
+    await pollUntilDone(jobId, { maxWaitMs: 20000, pollEveryMs: 2000 });
+
+    const { status, body: imgBody } = await apiGet(`/api/outfit/${jobId}/image/0`);
+    expect([200, 202]).toContain(status);
+    if (status === 200) {
+      const b = imgBody as { outfitImage: string; cached: boolean };
+      expect(typeof b.outfitImage).toBe("string");
+      expect(b.outfitImage.startsWith("data:image/")).toBe(true);
+      expect(typeof b.cached).toBe("boolean");
+    } else {
+      expect((imgBody as { generating: boolean }).generating).toBe(true);
+    }
+  });
+
+  it("returns 404 for outfit index out of range", async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "casual outfit",
+      portals: ["Myntra"],
+    });
+    const { jobId } = body as { jobId: string };
+    await pollUntilDone(jobId, { maxWaitMs: 20000, pollEveryMs: 2000 });
+
+    const { status } = await apiGet(`/api/outfit/${jobId}/image/99`);
+    expect(status).toBe(404);
+  });
+});

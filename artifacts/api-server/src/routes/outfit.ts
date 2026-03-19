@@ -6,6 +6,7 @@ import {
   generateOutfitStructures,
   generatePortalProducts,
   generateOutfitImage,
+  buildImagePrompt,
   type OutfitOptions,
 } from "../lib/outfitAI.js";
 
@@ -30,25 +31,21 @@ function stripImages(outfits: unknown[]): unknown[] {
   });
 }
 
-// Build a gender/age-accurate image prompt from outfit data
-function buildImagePrompt(outfit: Record<string, unknown>): string {
-  const targetProfile = (outfit.targetProfile as string | undefined) ?? "young Indian person";
-  const title = (outfit.outfitTitle as string | undefined) ?? "Indian outfit";
-  const desc = (outfit.styleDescription as string | undefined) ?? "";
-  const items = (outfit.items as Record<string, unknown>[] | undefined) ?? [];
-  const itemDesc = items.map((i) => i.description as string).filter(Boolean).slice(0, 3).join(", ");
-  return `${targetProfile} model wearing ${title}${itemDesc ? ` (${itemDesc})` : ""}. ${desc} Indian fashion editorial, professional studio lighting, white background, full body, magazine quality.`;
-}
-
 // Phase 2b: Generate images in background after products are saved.
 // Does NOT block the main job — fire and forget.
-async function generateImagesBackground(jobId: string, outfits: Record<string, unknown>[]): Promise<void> {
+// userPrompt is the original search query — it carries location, occasion, and season context
+// that drives the background/setting of the generated image.
+async function generateImagesBackground(
+  jobId: string,
+  outfits: Record<string, unknown>[],
+  userPrompt: string,
+): Promise<void> {
   console.log(`[Job ${jobId}] Phase 2b: Starting background image generation for ${outfits.length} outfit(s)…`);
   try {
     await Promise.all(
       outfits.map(async (outfit, idx) => {
-        const imgPrompt = buildImagePrompt(outfit);
-        console.log(`[Job ${jobId}] Image ${idx} prompt: "${imgPrompt.slice(0, 100)}…"`);
+        const imgPrompt = buildImagePrompt(outfit, userPrompt);
+        console.log(`[Job ${jobId}] Image ${idx} prompt (first 120): "${imgPrompt.slice(0, 120)}…"`);
         const imgData = await generateOutfitImage(imgPrompt);
         if (!imgData) {
           console.warn(`[Job ${jobId}] Image ${idx} generation returned null.`);
@@ -109,7 +106,7 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
     }
 
     // Phase 2b: image generation — fire and forget, does NOT block the response
-    generateImagesBackground(jobId, finalOutfits).catch(console.error);
+    generateImagesBackground(jobId, finalOutfits, prompt).catch(console.error);
 
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
