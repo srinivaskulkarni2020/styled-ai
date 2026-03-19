@@ -1,4 +1,4 @@
-import { Feather } from "@expo/vector-icons";
+import { Icon } from "@/components/Icon";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { useRef, useState } from "react";
@@ -196,16 +196,16 @@ export default function HomeScreen() {
                 pressed && styles.searchBtnPressed,
               ]}
             >
-              {submitting ? <ActivityIndicator size="small" color="#fff" /> : <Feather name="zap" size={14} color="#fff" />}
+              {submitting ? <ActivityIndicator size="small" color="#fff" /> : <Icon name="zap" size={14} color="#fff" />}
               <Text style={styles.searchBtnText}>{submitting ? "Finding..." : "Find My Outfit"}</Text>
-              {!submitting && <Feather name="arrow-right" size={14} color="#fff" />}
+              {!submitting && <Icon name="arrow-right" size={14} color="#fff" />}
             </Pressable>
           </View>
         </View>
 
         {submitError ? (
           <View style={styles.errorBox}>
-            <Feather name="alert-circle" size={14} color={Colors.light.error} />
+            <Icon name="alert-circle" size={14} color={Colors.light.error} />
             <Text style={styles.errorText}>{submitError}</Text>
           </View>
         ) : null}
@@ -215,14 +215,14 @@ export default function HomeScreen() {
 
           {/* Portals */}
           <View style={styles.filterHeader}>
-            <Feather name="shopping-bag" size={13} color={Colors.light.tint} />
+            <Icon name="shopping-bag" size={13} color={Colors.light.tint} />
             <Text style={styles.filterLabel}>SHOP FROM</Text>
             {suggestedPortals.length > 0 && (
               <Pressable
                 onPress={() => { setSelectedPortals(suggestedPortals); Haptics.selectionAsync(); }}
                 style={styles.suggestBtn}
               >
-                <Feather name="zap" size={10} color={Colors.light.tint} />
+                <Icon name="zap" size={10} color={Colors.light.tint} />
                 <Text style={styles.suggestBtnText}>AI picks</Text>
               </Pressable>
             )}
@@ -249,7 +249,7 @@ export default function HomeScreen() {
                     {portal.name}
                   </Text>
                   {!active && suggested && <View style={styles.suggestDot} />}
-                  {active && <Feather name="check" size={11} color={portal.color} />}
+                  {active && <Icon name="check" size={11} color={portal.color} />}
                 </Pressable>
               );
             })}
@@ -259,7 +259,7 @@ export default function HomeScreen() {
 
           {/* Min Rating */}
           <View style={styles.filterHeader}>
-            <Feather name="star" size={13} color={Colors.light.tint} />
+            <Icon name="star" size={13} color={Colors.light.tint} />
             <Text style={styles.filterLabel}>MIN RATING</Text>
           </View>
           <View style={styles.filterRow}>
@@ -280,7 +280,7 @@ export default function HomeScreen() {
 
           {/* Budget */}
           <View style={styles.filterHeader}>
-            <Feather name="tag" size={13} color={Colors.light.tint} />
+            <Icon name="tag" size={13} color={Colors.light.tint} />
             <Text style={styles.filterLabel}>BUDGET RANGE</Text>
           </View>
           <View style={styles.filterRow}>
@@ -301,7 +301,7 @@ export default function HomeScreen() {
 
           {/* Outfit count */}
           <View style={styles.filterHeader}>
-            <Feather name="layers" size={13} color={Colors.light.tint} />
+            <Icon name="layers" size={13} color={Colors.light.tint} />
             <Text style={styles.filterLabel}>OUTFIT SUGGESTIONS</Text>
           </View>
           <View style={styles.filterRow}>
@@ -315,7 +315,7 @@ export default function HomeScreen() {
                   style={[styles.filterChip, active && styles.filterChipActive, isPro && styles.filterChipPro]}
                 >
                   <View style={styles.countChipInner}>
-                    {isPro && <Feather name="lock" size={10} color={Colors.light.textTertiary} style={{ marginRight: 3 }} />}
+                    {isPro && <Icon name="lock" size={10} color={Colors.light.textTertiary} style={{ marginRight: 3 }} />}
                     <Text style={[styles.filterChipText, active && styles.filterChipTextActive, isPro && styles.filterChipTextPro]}>
                       {n} look{n > 1 ? "s" : ""}
                     </Text>
@@ -371,7 +371,7 @@ export default function HomeScreen() {
             <View style={styles.modalFeatures}>
               {["3 outfit suggestions per search", "Priority AI generation", "Exclusive brand access", "Advanced style analytics"].map((f) => (
                 <View key={f} style={styles.modalFeatureRow}>
-                  <Feather name="check-circle" size={14} color={Colors.light.success} />
+                  <Icon name="check-circle" size={14} color={Colors.light.success} />
                   <Text style={styles.modalFeatureText}>{f}</Text>
                 </View>
               ))}
@@ -380,7 +380,7 @@ export default function HomeScreen() {
               style={({ pressed }) => [styles.upgradeBtn, pressed && { opacity: 0.85 }]}
               onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowPremiumModal(false); }}
             >
-              <Feather name="zap" size={15} color="#fff" />
+              <Icon name="zap" size={15} color="#fff" />
               <Text style={styles.upgradeBtnText}>Upgrade Now — ₹199/mo</Text>
             </Pressable>
             <Pressable onPress={() => setShowPremiumModal(false)} style={styles.laterBtn}>

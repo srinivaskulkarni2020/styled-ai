@@ -1,4 +1,4 @@
-import { Feather } from "@expo/vector-icons";
+import { Icon } from "@/components/Icon";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { useCallback, useState } from "react";
@@ -73,7 +73,7 @@ function HistoryCard({ item }: { item: OutfitJob }) {
     >
       <View style={cardStyles.topRow}>
         <View style={cardStyles.icon}>
-          <Feather name="zap" size={16} color={Colors.light.tint} />
+          <Icon name="zap" size={16} color={Colors.light.tint} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={cardStyles.title} numberOfLines={1}>
@@ -81,7 +81,7 @@ function HistoryCard({ item }: { item: OutfitJob }) {
           </Text>
           <Text style={cardStyles.date}>{formatDate(item.createdAt)}</Text>
         </View>
-        <Feather name="chevron-right" size={18} color={Colors.light.textTertiary} />
+        <Icon name="chevron-right" size={18} color={Colors.light.textTertiary} />
       </View>
       <Text style={cardStyles.prompt} numberOfLines={2}>
         {item.prompt}
@@ -204,7 +204,7 @@ export default function HistoryScreen() {
         </View>
       ) : error ? (
         <View style={histStyles.centered}>
-          <Feather name="wifi-off" size={40} color={Colors.light.textTertiary} />
+          <Icon name="wifi-off" size={40} color={Colors.light.textTertiary} />
           <Text style={histStyles.emptyText}>Couldn&apos;t load history</Text>
           <Pressable style={histStyles.retryBtn} onPress={() => refetch()}>
             <Text style={histStyles.retryBtnText}>Retry</Text>
@@ -213,7 +213,7 @@ export default function HistoryScreen() {
       ) : !data || data.length === 0 ? (
         <View style={histStyles.centered}>
           <View style={histStyles.emptyIcon}>
-            <Feather name="clock" size={28} color={Colors.light.textTertiary} />
+            <Icon name="clock" size={28} color={Colors.light.textTertiary} />
           </View>
           <Text style={histStyles.emptyTitle}>No outfits yet</Text>
           <Text style={histStyles.emptyText}>
@@ -226,7 +226,7 @@ export default function HistoryScreen() {
               router.push("/(tabs)/");
             }}
           >
-            <Feather name="zap" size={14} color="#fff" />
+            <Icon name="zap" size={14} color="#fff" />
             <Text style={histStyles.ctaBtnText}>Generate Your First Outfit</Text>
           </Pressable>
         </View>

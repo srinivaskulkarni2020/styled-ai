@@ -1,4 +1,4 @@
-import { Feather } from "@expo/vector-icons";
+import { Icon } from "@/components/Icon";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import * as Linking from "expo-linking";
@@ -75,7 +75,7 @@ function StarRating({ rating }: { rating: number }) {
   return (
     <View style={starStyles.row}>
       {[1, 2, 3, 4, 5].map((s) => (
-        <Feather
+        <Icon
           key={s}
           name="star"
           size={10}
@@ -148,7 +148,7 @@ function PortalCard({ product }: { product: PortalProduct }) {
       >
         {product.isBestBuy && (
           <View style={portalStyles.bestBuyBadge}>
-            <Feather name="award" size={10} color="#fff" />
+            <Icon name="award" size={10} color="#fff" />
             <Text style={portalStyles.bestBuyBadgeText}>Best Buy</Text>
           </View>
         )}
@@ -188,7 +188,7 @@ function PortalCard({ product }: { product: PortalProduct }) {
         ) : null}
         <View style={portalStyles.shopBtn}>
           <Text style={portalStyles.shopBtnText}>Find on Portal</Text>
-          <Feather name="external-link" size={12} color={Colors.light.tint} />
+          <Icon name="external-link" size={12} color={Colors.light.tint} />
         </View>
       </Animated.View>
     </Pressable>
@@ -339,7 +339,7 @@ function OutfitItemCard({ item }: { item: OutfitItem }) {
           </Text>
           <Text style={itemStyles.color}>{item.color}</Text>
         </View>
-        <Feather
+        <Icon
           name={expanded ? "chevron-up" : "chevron-down"}
           size={18}
           color={Colors.light.textTertiary}
@@ -538,7 +538,7 @@ export default function ResultsScreen() {
           onPress={() => router.back()}
           style={({ pressed }) => [resultStyles.backBtn, pressed && { opacity: 0.6 }]}
         >
-          <Feather name="arrow-left" size={20} color={Colors.light.text} />
+          <Icon name="arrow-left" size={20} color={Colors.light.text} />
         </Pressable>
         <View style={{ flex: 1 }}>
           {job?.status === "done" && currentOutfit ? (
@@ -586,7 +586,7 @@ export default function ResultsScreen() {
           onPress={() => router.back()}
           style={({ pressed }) => [resultStyles.newSearchBtn, pressed && { opacity: 0.6 }]}
         >
-          <Feather name="plus" size={18} color={Colors.light.tint} />
+          <Icon name="plus" size={18} color={Colors.light.tint} />
         </Pressable>
       </View>
 
@@ -595,7 +595,7 @@ export default function ResultsScreen() {
         <LoadingScreen prompt={prompt ?? ""} />
       ) : job.status === "error" ? (
         <View style={resultStyles.errorContainer}>
-          <Feather name="alert-circle" size={40} color={Colors.light.error} />
+          <Icon name="alert-circle" size={40} color={Colors.light.error} />
           <Text style={resultStyles.errorText}>Something went wrong</Text>
           <Text style={resultStyles.errorSub}>{job.error ?? "Please try again."}</Text>
           <Pressable style={resultStyles.retryBtn} onPress={() => router.back()}>
@@ -621,7 +621,7 @@ export default function ResultsScreen() {
                   contentFit="cover"
                 />
                 <View style={resultStyles.outfitImageBadge}>
-                  <Feather name="zap" size={10} color="#fff" />
+                  <Icon name="zap" size={10} color="#fff" />
                   <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
                 </View>
               </>
@@ -639,15 +639,15 @@ export default function ResultsScreen() {
             <Text style={resultStyles.styleDesc}>{currentOutfit.styleDescription}</Text>
             <View style={resultStyles.metaRow}>
               <View style={resultStyles.metaBadge}>
-                <Feather name="map-pin" size={11} color={Colors.light.textSecondary} />
+                <Icon name="map-pin" size={11} color={Colors.light.textSecondary} />
                 <Text style={resultStyles.metaBadgeText}>{currentOutfit.occasion}</Text>
               </View>
               <View style={resultStyles.metaBadge}>
-                <Feather name="user" size={11} color={Colors.light.textSecondary} />
+                <Icon name="user" size={11} color={Colors.light.textSecondary} />
                 <Text style={resultStyles.metaBadgeText}>{currentOutfit.targetProfile}</Text>
               </View>
               <View style={resultStyles.metaBadge}>
-                <Feather name="tag" size={11} color={Colors.light.textSecondary} />
+                <Icon name="tag" size={11} color={Colors.light.textSecondary} />
                 <Text style={resultStyles.metaBadgeText}>
                   ₹{formatINR(currentOutfit.totalBudgetMin)} – ₹{formatINR(currentOutfit.totalBudgetMax)}
                 </Text>
