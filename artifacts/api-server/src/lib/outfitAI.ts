@@ -20,42 +20,6 @@ export interface OutfitOptions {
   outfitCount: number;
 }
 
-function buildSystemPrompt(options: OutfitOptions, multi: boolean): string {
-  const { portals, minRating, budgetMin, budgetMax, outfitCount } = options;
-
-  const portalLines = portals
-    .filter((p) => PORTAL_URL_FORMATS[p])
-    .map((p) => {
-      const info = PORTAL_URL_FORMATS[p];
-      return `  - "${p}" color:"${info.color}" url:${info.urlTemplate.replace("{query}", "TERMS")}`;
-    })
-    .join("\n");
-
-  const itemSchema = `{"id":"top","category":"string","description":"string","color":"string","whyRecommended":"string","portalProducts":[{"portal":"NAME","portalColor":"COLOR","productName":"string","brand":"string","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":200,"productUrl":"URL","isBestBuy":false,"bestBuyReason":""}]}`;
-
-  const outfitSchema = `{"outfitTitle":"string","styleDescription":"2 sentences max","occasion":"string","targetProfile":"string","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"imagePrompt":"fashion photo description in 1 sentence","items":[${itemSchema}]}`;
-
-  const schema = multi
-    ? `{"outfits":[${outfitSchema}]}`
-    : outfitSchema;
-
-  return `You are an Indian fashion stylist AI. Generate ${multi ? `exactly ${outfitCount} distinct` : "one"} outfit recommendation${multi ? "s" : ""}.
-
-RULES:
-- Return ONLY raw JSON, no markdown or code blocks
-- Each item needs exactly ${portals.length} portalProduct entries (one per portal)
-- Ratings ≥ ${minRating}, budget ₹${budgetMin || 1000}–₹${budgetMax || 50000}, real INR prices
-- 3–4 items per outfit (top, bottom, footwear, 1 accessory)
-- Replace TERMS in URLs with URL-encoded product search keywords
-- Keep descriptions concise
-
-PORTALS:
-${portalLines}
-
-OUTPUT SCHEMA:
-${schema}`;
-}
-
 function parseJSON(text: string): unknown {
   let t = text.trim();
   if (t.startsWith("```")) {
@@ -70,6 +34,119 @@ function parseJSON(text: string): unknown {
   }
 }
 
+// ─── Phase 1: Outfit structure only (fast ~4-6s) ────────────────────────────
+// Generates title, description, items — no portal products yet.
+// Small output (~400-600 tokens) so Haiku is very fast.
+
+export async function generateOutfitStructures(
+  prompt: string,
+  options: OutfitOptions
+): Promise<Record<string, unknown>[]> {
+  const { outfitCount } = options;
+  const isMulti = outfitCount > 1;
+
+  const singleSchema = `{"outfitTitle":"string","styleDescription":"1-2 sentence style desc","occasion":"string","targetProfile":"string","totalBudgetMin":${options.budgetMin || 2000},"totalBudgetMax":${options.budgetMax || 8000},"imagePrompt":"1 sentence fashion editorial photo description","items":[{"id":"top","category":"string","description":"specific item description","color":"color/pattern","whyRecommended":"why it works","portalProducts":[]}]}`;
+
+  const schema = isMulti
+    ? `{"outfits":[${singleSchema}]}`
+    : singleSchema;
+
+  const system = `You are an Indian fashion stylist AI. Generate ${isMulti ? `exactly ${outfitCount} distinct` : "one"} outfit recommendation${isMulti ? "s" : ""}.
+
+RULES:
+- Return ONLY raw JSON, no markdown, no code blocks
+- Include exactly 3 items per outfit: top, bottom, footwear
+- Keep styleDescription to 1-2 sentences, descriptions concise
+- Leave portalProducts as empty array [] — they will be added later
+- Budget ₹${options.budgetMin || 1000}–₹${options.budgetMax || 50000}
+
+OUTPUT SCHEMA:
+${schema}`;
+
+  const msg = await anthropic.messages.create({
+    model: "claude-haiku-4-5",
+    max_tokens: isMulti ? 2000 : 1000,
+    system,
+    messages: [{ role: "user", content: isMulti ? `Generate exactly ${outfitCount} outfits for: ${prompt}` : `Create an outfit for: ${prompt}` }],
+  });
+
+  const block = msg.content[0];
+  if (block.type !== "text") throw new Error("Unexpected response type");
+
+  const data = parseJSON(block.text) as Record<string, unknown>;
+
+  if (isMulti && "outfits" in data && Array.isArray(data.outfits)) {
+    return data.outfits as Record<string, unknown>[];
+  }
+  return [data];
+}
+
+// ─── Phase 2: Portal products for all items (background ~10-20s) ─────────────
+// Runs after job is already "done" — client lazy-loads products.
+
+export async function generatePortalProductsForOutfit(
+  outfit: Record<string, unknown>,
+  options: OutfitOptions
+): Promise<Record<string, unknown>> {
+  const { portals, minRating, budgetMin, budgetMax } = options;
+
+  const validPortals = portals.filter((p) => PORTAL_URL_FORMATS[p]);
+  const portalLines = validPortals
+    .map((p) => {
+      const info = PORTAL_URL_FORMATS[p];
+      return `- "${p}" color:"${info.color}" url:${info.urlTemplate.replace("{query}", "TERMS")}`;
+    })
+    .join("\n");
+
+  const items = (outfit.items as Record<string, unknown>[]) ?? [];
+  const itemList = items
+    .map((item) => `- ${item.id}: "${item.description}" (${item.color})`)
+    .join("\n");
+
+  const productSchema = `{"portal":"NAME","portalColor":"COLOR","productName":"Brand + item name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":234,"productUrl":"URL","isBestBuy":false,"bestBuyReason":""}`;
+
+  const system = `You are an Indian fashion product search assistant. Find shopping links for outfit items.
+
+PORTALS (replace TERMS with URL-encoded search words):
+${portalLines}
+
+RULES:
+- Return ONLY raw JSON, no markdown
+- Each item gets exactly ${validPortals.length} portalProduct entries (one per portal)
+- Rating ≥ ${minRating}, prices in INR ₹${budgetMin || 500}–₹${budgetMax || 15000} per item
+- Mark isBestBuy:true for the single best value product per item
+- Replace TERMS in URLs with relevant URL-encoded product search terms
+
+OUTPUT SCHEMA:
+{"itemProducts":{"ITEM_ID":[${productSchema}]}}`;
+
+  const msg = await anthropic.messages.create({
+    model: "claude-haiku-4-5",
+    max_tokens: Math.min(400 * validPortals.length * items.length + 500, 8000),
+    system,
+    messages: [{
+      role: "user",
+      content: `Outfit: "${outfit.outfitTitle}"\nItems:\n${itemList}\n\nGenerate portal products for all ${items.length} items.`
+    }],
+  });
+
+  const block = msg.content[0];
+  if (block.type !== "text") throw new Error("Unexpected response type");
+
+  const data = parseJSON(block.text) as { itemProducts?: Record<string, unknown[]> };
+  const itemProducts = data.itemProducts ?? {};
+
+  // Merge portal products back into outfit items
+  const updatedItems = items.map((item) => ({
+    ...item,
+    portalProducts: itemProducts[item.id as string] ?? [],
+  }));
+
+  return { ...outfit, items: updatedItems };
+}
+
+// ─── Image generation ────────────────────────────────────────────────────────
+
 export async function generateOutfitImage(imagePrompt: string): Promise<string | null> {
   try {
     const fullPrompt = `Indian fashion editorial photo. ${imagePrompt}. Professional lighting, clean white background, magazine quality.`;
@@ -79,38 +156,4 @@ export async function generateOutfitImage(imagePrompt: string): Promise<string |
     console.error("Image generation failed:", err);
     return null;
   }
-}
-
-export async function generateOutfits(
-  prompt: string,
-  options: OutfitOptions
-): Promise<unknown[]> {
-  const { outfitCount } = options;
-  const isMulti = outfitCount > 1;
-
-  const systemMsg = buildSystemPrompt(options, isMulti);
-  const userText = isMulti
-    ? `Generate exactly ${outfitCount} distinct outfits for: ${prompt}`
-    : `Create an outfit for: ${prompt}`;
-
-  const message = await anthropic.messages.create({
-    model: "claude-haiku-4-5",
-    max_tokens: isMulti ? 6000 : 3500,
-    system: systemMsg,
-    messages: [{ role: "user", content: userText }],
-  });
-
-  const block = message.content[0];
-  if (block.type !== "text") throw new Error("Unexpected response type");
-
-  const data = parseJSON(block.text) as Record<string, unknown>;
-
-  let outfits: Record<string, unknown>[];
-  if (isMulti && "outfits" in data && Array.isArray(data.outfits)) {
-    outfits = data.outfits as Record<string, unknown>[];
-  } else {
-    outfits = [data];
-  }
-
-  return outfits;
 }

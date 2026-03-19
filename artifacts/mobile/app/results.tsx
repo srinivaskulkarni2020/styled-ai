@@ -350,9 +350,16 @@ function OutfitItemCard({ item }: { item: OutfitItem }) {
           <Text style={itemStyles.whyLabel}>Why this works</Text>
           <Text style={itemStyles.why}>{item.whyRecommended}</Text>
           <View style={itemStyles.products}>
-            {item.portalProducts.map((p, i) => (
-              <PortalCard key={i} product={p} />
-            ))}
+            {item.portalProducts.length > 0 ? (
+              item.portalProducts.map((p, i) => (
+                <PortalCard key={i} product={p} />
+              ))
+            ) : (
+              <View style={itemStyles.productsLoading}>
+                <ActivityIndicator size="small" color={Colors.light.tint} />
+                <Text style={itemStyles.productsLoadingText}>Finding best prices…</Text>
+              </View>
+            )}
           </View>
         </View>
       )}
@@ -411,6 +418,18 @@ const itemStyles = StyleSheet.create({
     marginBottom: 14,
   },
   products: {},
+  productsLoading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 16,
+    paddingHorizontal: 4,
+  },
+  productsLoadingText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    color: Colors.light.textTertiary,
+  },
 });
 
 function LoadingScreen({ prompt }: { prompt: string }) {
@@ -472,6 +491,7 @@ export default function ResultsScreen() {
   const [activeTab, setActiveTab] = useState(0);
   const [outfitImages, setOutfitImages] = useState<Record<number, string>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const productsPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const imageFetchedRef = useRef<Set<number>>(new Set());
 
   const isWeb = Platform.OS === "web";
@@ -534,6 +554,40 @@ export default function ResultsScreen() {
       fetchWithRetry(idx);
     });
   }, [jobId, job?.status, job?.outfits?.length]);
+
+  // Re-poll outfit data until portal products arrive (Phase 2 is background).
+  // Stops once all outfits have at least one item with products populated.
+  useEffect(() => {
+    if (!jobId || !job || job.status !== "done") return;
+
+    const hasProducts = job.outfits.every(
+      (o) => (o.items?.[0]?.portalProducts?.length ?? 0) > 0
+    );
+    if (hasProducts) {
+      if (productsPollRef.current) clearInterval(productsPollRef.current);
+      return;
+    }
+
+    const pollProducts = async () => {
+      try {
+        const res = await fetch(getApiUrl(`/api/outfit/poll/${jobId}`));
+        if (!res.ok) return;
+        const data = (await res.json()) as JobData;
+        const ready = data.outfits.every(
+          (o) => (o.items?.[0]?.portalProducts?.length ?? 0) > 0
+        );
+        setJob(data);
+        if (ready && productsPollRef.current) {
+          clearInterval(productsPollRef.current);
+        }
+      } catch {}
+    };
+
+    productsPollRef.current = setInterval(pollProducts, 4000);
+    return () => {
+      if (productsPollRef.current) clearInterval(productsPollRef.current);
+    };
+  }, [jobId, job?.status, job?.outfits]);
 
   const outfits = job?.outfits ?? [];
   const currentOutfit = outfits[activeTab] ?? outfits[0];

@@ -2,7 +2,12 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { outfitJobsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { generateOutfits, generateOutfitImage, type OutfitOptions } from "../lib/outfitAI.js";
+import {
+  generateOutfitStructures,
+  generatePortalProductsForOutfit,
+  generateOutfitImage,
+  type OutfitOptions,
+} from "../lib/outfitAI.js";
 
 const router: IRouter = Router();
 
@@ -21,45 +26,86 @@ function stripImages(outfits: unknown[]): unknown[] {
   });
 }
 
-// Phase 2: generate images after job is already "done", update DB silently.
-async function generateImagesInBackground(
-  jobId: string,
-  outfits: Record<string, unknown>[]
-): Promise<void> {
-  const updated = await Promise.all(
-    outfits.map(async (outfit) => {
-      const imagePrompt = outfit.imagePrompt as string | undefined;
-      if (imagePrompt) {
-        const outfitImage = await generateOutfitImage(imagePrompt);
-        return { ...outfit, outfitImage };
-      }
-      return outfit;
-    })
-  );
-
-  await db
-    .update(outfitJobsTable)
-    .set({ outfits: updated as unknown[] })
-    .where(eq(outfitJobsTable.jobId, jobId));
-}
-
 async function runJob(jobId: string, prompt: string, options: OutfitOptions): Promise<void> {
   try {
-    // Phase 1: Claude generates outfit data — mark done immediately when ready
-    const outfits = await generateOutfits(prompt, options) as Record<string, unknown>[];
+    // ── Phase 1: Fast outfit structure (~4-6s) ──────────────────────────────
+    console.log(`[Job ${jobId}] Phase 1: generating outfit structure…`);
+    const outfits = await generateOutfitStructures(prompt, options);
 
+    // Mark done immediately — client can show outfit cards right away
     await db
       .update(outfitJobsTable)
       .set({ status: "done", outfits: outfits as unknown[] })
       .where(eq(outfitJobsTable.jobId, jobId));
 
-    // Phase 2: generate images in the background — client lazy-loads them anyway
-    generateImagesInBackground(jobId, outfits).catch((err) =>
-      console.error(`[Job ${jobId}] Image generation error:`, err)
-    );
+    console.log(`[Job ${jobId}] Phase 1 done. Starting background phases…`);
+
+    // ── Phase 2a: Portal products (background) ──────────────────────────────
+    // Each outfit's items currently have portalProducts: []
+    // Run product generation per outfit in parallel, then update DB
+    const addProducts = (async () => {
+      try {
+        const withProducts = await Promise.all(
+          outfits.map((outfit) =>
+            generatePortalProductsForOutfit(outfit as Record<string, unknown>, options).catch((err) => {
+              console.error(`[Job ${jobId}] Product gen error:`, err);
+              return outfit as Record<string, unknown>;
+            })
+          )
+        );
+        // Preserve any images already in the DB row
+        const current = await db.select().from(outfitJobsTable).where(eq(outfitJobsTable.jobId, jobId)).limit(1);
+        const storedOutfits = (current[0]?.outfits ?? []) as Record<string, unknown>[];
+        const merged = withProducts.map((o, i) => ({
+          ...o,
+          outfitImage: storedOutfits[i]?.outfitImage,
+        }));
+        await db
+          .update(outfitJobsTable)
+          .set({ outfits: merged as unknown[] })
+          .where(eq(outfitJobsTable.jobId, jobId));
+        console.log(`[Job ${jobId}] Portal products added.`);
+      } catch (err) {
+        console.error(`[Job ${jobId}] Products phase error:`, err);
+      }
+    })();
+
+    // ── Phase 2b: AI images (background) ────────────────────────────────────
+    const addImages = (async () => {
+      try {
+        const imagesMap: Record<number, string> = {};
+        await Promise.all(
+          outfits.map(async (outfit, idx) => {
+            const imagePrompt = (outfit as Record<string, unknown>).imagePrompt as string | undefined;
+            if (imagePrompt) {
+              const img = await generateOutfitImage(imagePrompt);
+              if (img) imagesMap[idx] = img;
+            }
+          })
+        );
+        if (Object.keys(imagesMap).length > 0) {
+          const current = await db.select().from(outfitJobsTable).where(eq(outfitJobsTable.jobId, jobId)).limit(1);
+          const stored = (current[0]?.outfits ?? []) as Record<string, unknown>[];
+          const withImgs = stored.map((o, i) => ({
+            ...o,
+            outfitImage: imagesMap[i] ?? o.outfitImage,
+          }));
+          await db
+            .update(outfitJobsTable)
+            .set({ outfits: withImgs as unknown[] })
+            .where(eq(outfitJobsTable.jobId, jobId));
+          console.log(`[Job ${jobId}] Images added.`);
+        }
+      } catch (err) {
+        console.error(`[Job ${jobId}] Image phase error:`, err);
+      }
+    })();
+
+    // Let both background phases run without blocking
+    Promise.all([addProducts, addImages]).catch(console.error);
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error(`[Job ${jobId}] Error:`, errorMsg);
+    console.error(`[Job ${jobId}] Fatal error:`, errorMsg);
     await db
       .update(outfitJobsTable)
       .set({ status: "error", error: errorMsg })
