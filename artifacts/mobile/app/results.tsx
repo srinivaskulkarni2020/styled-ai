@@ -97,13 +97,22 @@ const starStyles = StyleSheet.create({
   },
 });
 
+function formatINR(value: number | undefined | null): string {
+  const n = Number(value);
+  if (!isFinite(n)) return "—";
+  return n.toLocaleString("en-IN");
+}
+
 function PortalCard({ product }: { product: PortalProduct }) {
-  const [pressed, setPressed] = useState(false);
   const scaleAnim = useRef(new Animated.Value(1)).current;
 
   const handlePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    Linking.openURL(product.productUrl);
+    if (Platform.OS === "web") {
+      window.open(product.productUrl, "_blank");
+    } else {
+      Linking.openURL(product.productUrl);
+    }
   };
 
   const onPressIn = () => {
@@ -122,8 +131,10 @@ function PortalCard({ product }: { product: PortalProduct }) {
     }).start();
   };
 
-  const initials = product.portal.substring(0, 2).toUpperCase();
-  const savings = product.originalPrice - product.price;
+  const initials = (product.portal ?? "??").substring(0, 2).toUpperCase();
+  const price = Number(product.price) || 0;
+  const originalPrice = Number(product.originalPrice) || 0;
+  const savings = originalPrice - price;
 
   return (
     <Pressable onPress={handlePress} onPressIn={onPressIn} onPressOut={onPressOut}>
@@ -154,21 +165,21 @@ function PortalCard({ product }: { product: PortalProduct }) {
         </Text>
         <View style={portalStyles.priceRow}>
           <Text style={[portalStyles.price, product.isBestBuy && { color: Colors.light.success }]}>
-            ₹{product.price.toLocaleString("en-IN")}
+            ₹{formatINR(price)}
           </Text>
           {savings > 0 && (
             <>
               <Text style={portalStyles.originalPrice}>
-                ₹{product.originalPrice.toLocaleString("en-IN")}
+                ₹{formatINR(originalPrice)}
               </Text>
-              <Text style={portalStyles.discount}>{product.discountPercent}% off</Text>
+              <Text style={portalStyles.discount}>{product.discountPercent ?? 0}% off</Text>
             </>
           )}
         </View>
         <View style={portalStyles.metaRow}>
-          <StarRating rating={product.rating} />
+          <StarRating rating={Number(product.rating) || 0} />
           <Text style={portalStyles.reviews}>
-            {product.reviewCount.toLocaleString()} reviews
+            {formatINR(product.reviewCount)} reviews
           </Text>
         </View>
         {product.isBestBuy && product.bestBuyReason ? (
@@ -593,7 +604,7 @@ export default function ResultsScreen() {
               <View style={resultStyles.metaBadge}>
                 <Feather name="tag" size={11} color={Colors.light.textSecondary} />
                 <Text style={resultStyles.metaBadgeText}>
-                  ₹{currentOutfit.totalBudgetMin.toLocaleString("en-IN")} – ₹{currentOutfit.totalBudgetMax.toLocaleString("en-IN")}
+                  ₹{formatINR(currentOutfit.totalBudgetMin)} – ₹{formatINR(currentOutfit.totalBudgetMax)}
                 </Text>
               </View>
             </View>

@@ -96,7 +96,7 @@ function HistoryCard({ item }: { item: OutfitJob }) {
           {outfit && (
             <View style={[cardStyles.tag, { backgroundColor: Colors.light.tintLight }]}>
               <Text style={[cardStyles.tagText, { color: Colors.light.tint }]}>
-                ₹{outfit.totalBudgetMin.toLocaleString("en-IN")}+
+                ₹{isFinite(Number(outfit.totalBudgetMin)) ? Number(outfit.totalBudgetMin).toLocaleString("en-IN") : "—"}+
               </Text>
             </View>
           )}
