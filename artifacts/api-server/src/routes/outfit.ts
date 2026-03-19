@@ -13,6 +13,17 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
 }
 
+// Strip base64 image data from outfit objects before sending over the wire.
+// Images are served via a dedicated /outfit/:jobId/image/:idx endpoint so
+// the main poll response stays small enough for React Native's fetch layer.
+function stripImages(outfits: unknown[]): unknown[] {
+  return outfits.map((o) => {
+    const outfit = o as Record<string, unknown>;
+    const { outfitImage: _img, ...rest } = outfit;
+    return rest;
+  });
+}
+
 async function runJob(jobId: string, prompt: string, options: OutfitOptions): Promise<void> {
   try {
     const outfits = await generateOutfits(prompt, options);
@@ -31,14 +42,7 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
 }
 
 router.post("/outfit/start", async (req, res) => {
-  const {
-    prompt,
-    portals,
-    minRating,
-    budgetMin,
-    budgetMax,
-    outfitCount,
-  } = req.body as {
+  const { prompt, portals, minRating, budgetMin, budgetMax, outfitCount } = req.body as {
     prompt?: string;
     portals?: string[];
     minRating?: number;
@@ -74,7 +78,6 @@ router.post("/outfit/start", async (req, res) => {
   });
 
   runJob(jobId, prompt.trim(), options).catch(console.error);
-
   res.json({ jobId, status: "analyzing" });
 });
 
@@ -92,14 +95,49 @@ router.get("/outfit/poll/:jobId", async (req, res) => {
   }
 
   const job = jobs[0];
+  const rawOutfits = (job.outfits ?? []) as unknown[];
+
   res.json({
     jobId: job.jobId,
     status: job.status,
     prompt: job.prompt,
-    outfits: job.outfits ?? [],
+    outfits: stripImages(rawOutfits),
     error: job.error ?? null,
     createdAt: job.createdAt?.toISOString() ?? new Date().toISOString(),
   });
+});
+
+// Dedicated image endpoint — returns only the base64 image for one outfit.
+// The mobile client calls this lazily after outfit data has rendered.
+router.get("/outfit/:jobId/image/:idx", async (req, res) => {
+  const { jobId, idx } = req.params;
+  const outfitIndex = parseInt(idx, 10);
+
+  if (isNaN(outfitIndex) || outfitIndex < 0) {
+    res.status(400).json({ error: "Invalid outfit index" });
+    return;
+  }
+
+  const jobs = await db
+    .select()
+    .from(outfitJobsTable)
+    .where(eq(outfitJobsTable.jobId, jobId))
+    .limit(1);
+
+  if (jobs.length === 0) {
+    res.status(404).json({ error: "Job not found" });
+    return;
+  }
+
+  const outfits = (jobs[0].outfits ?? []) as Record<string, unknown>[];
+  const outfit = outfits[outfitIndex];
+
+  if (!outfit?.outfitImage) {
+    res.status(404).json({ error: "Image not available" });
+    return;
+  }
+
+  res.json({ outfitImage: outfit.outfitImage });
 });
 
 router.get("/outfit/history", async (_req, res) => {
@@ -115,7 +153,7 @@ router.get("/outfit/history", async (_req, res) => {
       jobId: j.jobId,
       status: j.status,
       prompt: j.prompt,
-      outfits: j.outfits ?? [],
+      outfits: stripImages((j.outfits ?? []) as unknown[]),
       error: j.error ?? null,
       createdAt: j.createdAt?.toISOString() ?? new Date().toISOString(),
     }))

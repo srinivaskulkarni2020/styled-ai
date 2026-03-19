@@ -470,7 +470,9 @@ export default function ResultsScreen() {
   const { jobId, prompt } = params;
   const [job, setJob] = useState<JobData | null>(null);
   const [activeTab, setActiveTab] = useState(0);
+  const [outfitImages, setOutfitImages] = useState<Record<number, string>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const imageFetchedRef = useRef<Set<number>>(new Set());
 
   const isWeb = Platform.OS === "web";
 
@@ -480,6 +482,7 @@ export default function ResultsScreen() {
     const poll = async () => {
       try {
         const res = await fetch(getApiUrl(`/api/outfit/poll/${jobId}`));
+        if (!res.ok) return;
         const data = (await res.json()) as JobData;
         setJob(data);
         if (data.status === "done" || data.status === "error") {
@@ -500,8 +503,27 @@ export default function ResultsScreen() {
     };
   }, [jobId]);
 
+  // Lazy-load outfit images after outfit data arrives.
+  // Images are served from a separate endpoint to keep poll responses small.
+  useEffect(() => {
+    if (!jobId || !job || job.status !== "done") return;
+    job.outfits.forEach((_, idx) => {
+      if (imageFetchedRef.current.has(idx)) return;
+      imageFetchedRef.current.add(idx);
+      fetch(getApiUrl(`/api/outfit/${jobId}/image/${idx}`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { outfitImage?: string } | null) => {
+          if (d?.outfitImage) {
+            setOutfitImages((prev) => ({ ...prev, [idx]: d.outfitImage! }));
+          }
+        })
+        .catch(() => {});
+    });
+  }, [jobId, job?.status, job?.outfits?.length]);
+
   const outfits = job?.outfits ?? [];
   const currentOutfit = outfits[activeTab] ?? outfits[0];
+  const currentImage = outfitImages[activeTab] ?? null;
 
   return (
     <View
@@ -589,20 +611,27 @@ export default function ResultsScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* Outfit image */}
-          {currentOutfit.outfitImage ? (
-            <View style={resultStyles.outfitImageContainer}>
-              <Image
-                source={{ uri: currentOutfit.outfitImage }}
-                style={resultStyles.outfitImage}
-                contentFit="cover"
-              />
-              <View style={resultStyles.outfitImageBadge}>
-                <Feather name="zap" size={10} color="#fff" />
-                <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
+          {/* Outfit image — loads lazily via a separate API call */}
+          <View style={resultStyles.outfitImageContainer}>
+            {currentImage ? (
+              <>
+                <Image
+                  source={{ uri: currentImage }}
+                  style={resultStyles.outfitImage}
+                  contentFit="cover"
+                />
+                <View style={resultStyles.outfitImageBadge}>
+                  <Feather name="zap" size={10} color="#fff" />
+                  <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
+                </View>
+              </>
+            ) : (
+              <View style={resultStyles.outfitImagePlaceholder}>
+                <ActivityIndicator size="small" color={Colors.light.tint} />
+                <Text style={resultStyles.outfitImagePlaceholderText}>Generating look...</Text>
               </View>
-            </View>
-          ) : null}
+            )}
+          </View>
 
           {/* Outfit overview */}
           <View style={resultStyles.overview}>
@@ -792,6 +821,18 @@ const resultStyles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     fontSize: 11,
     color: "#fff",
+  },
+  outfitImagePlaceholder: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: Colors.light.backgroundSecondary,
+  },
+  outfitImagePlaceholderText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    color: Colors.light.textTertiary,
   },
   retryBtnText: {
     fontFamily: "Inter_600SemiBold",
