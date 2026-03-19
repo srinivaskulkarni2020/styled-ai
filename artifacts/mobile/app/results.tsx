@@ -1,5 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import * as Linking from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
@@ -588,6 +589,21 @@ export default function ResultsScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
+          {/* Outfit image */}
+          {currentOutfit.outfitImage ? (
+            <View style={resultStyles.outfitImageContainer}>
+              <Image
+                source={{ uri: currentOutfit.outfitImage }}
+                style={resultStyles.outfitImage}
+                contentFit="cover"
+              />
+              <View style={resultStyles.outfitImageBadge}>
+                <Feather name="zap" size={10} color="#fff" />
+                <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
+              </View>
+            </View>
+          ) : null}
+
           {/* Outfit overview */}
           <View style={resultStyles.overview}>
             <Text style={resultStyles.outfitTitle}>{currentOutfit.outfitTitle}</Text>
@@ -748,6 +764,34 @@ const resultStyles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 12,
     marginTop: 8,
+  },
+  outfitImageContainer: {
+    borderRadius: 20,
+    overflow: "hidden",
+    marginBottom: 20,
+    position: "relative",
+    aspectRatio: 1,
+  },
+  outfitImage: {
+    width: "100%",
+    height: "100%",
+  },
+  outfitImageBadge: {
+    position: "absolute",
+    bottom: 12,
+    left: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  outfitImageBadgeText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 11,
+    color: "#fff",
   },
   retryBtnText: {
     fontFamily: "Inter_600SemiBold",

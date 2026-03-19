@@ -1,4 +1,5 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { generateImageBuffer } from "@workspace/integrations-openai-ai-server/image";
 
 const OUTFIT_SYSTEM_PROMPT = `You are an expert Indian fashion stylist AI. Given a user's request, generate a detailed, personalized outfit recommendation.
 
@@ -12,6 +13,7 @@ Return exactly this structure:
   "targetProfile": "Who this is for",
   "totalBudgetMin": 2500,
   "totalBudgetMax": 8000,
+  "imagePrompt": "Detailed fashion photography prompt for this outfit: describe garments, colors, styling, model pose, background. E.g. 'A young Indian woman wearing a flowy floral kurta in soft pink with white palazzo pants and tan kolhapuri sandals, styled for a daytime festival, natural light, warm tones'",
   "items": [
     {
       "id": "top",
@@ -30,7 +32,7 @@ Return exactly this structure:
           "discountPercent": 41,
           "rating": 4.3,
           "reviewCount": 234,
-          "productUrl": "https://www.myntra.com/shirts?rawQuery=BrandName+Color+Material+Type&sort=popularity&f=ratings:4TO5",
+          "productUrl": "https://www.myntra.com/search?rawQuery=blue+cotton+shirt+men",
           "isBestBuy": false,
           "bestBuyReason": ""
         },
@@ -44,7 +46,7 @@ Return exactly this structure:
           "discountPercent": 40,
           "rating": 4.4,
           "reviewCount": 445,
-          "productUrl": "https://www.amazon.in/s?k=BrandName+Color+Material+Type&i=fashion&rh=p_72:1318476031",
+          "productUrl": "https://www.amazon.in/s?k=blue+cotton+shirt+men&i=fashion",
           "isBestBuy": true,
           "bestBuyReason": "Best value: lowest price with 4.4-star rating from 445 buyers"
         }
@@ -53,7 +55,13 @@ Return exactly this structure:
   ]
 }
 
-Include 3-5 outfit items (top, bottom, footwear, accessories, etc as appropriate). Each item must have exactly 2 portal products (Myntra and Amazon Fashion). Product URLs must be real search query URLs on Myntra/Amazon India. Only recommend products with 4+ star ratings. Budget should reflect Indian market prices in INR.`;
+CRITICAL URL RULES:
+- Myntra URLs MUST use this exact format: https://www.myntra.com/search?rawQuery=descriptive+search+terms (use real search terms like "women blue floral kurta" or "men slim fit chinos beige")
+- Amazon URLs MUST use this exact format: https://www.amazon.in/s?k=descriptive+search+terms&i=fashion (same approach)
+- DO NOT add extra query params like sort=, f=, rh= — they break the search
+- Use specific, natural search terms that will actually find the product (color + material + type + gender)
+
+Include 3-5 outfit items (top, bottom, footwear, accessories, etc as appropriate). Each item must have exactly 2 portal products (Myntra and Amazon Fashion). Only recommend products with 4+ star ratings. Budget should reflect Indian market prices in INR.`;
 
 const MULTI_OUTFIT_SYSTEM_PROMPT = `You are an expert Indian fashion stylist AI. Generate MULTIPLE distinct outfit recommendations.
 
@@ -69,12 +77,17 @@ Return exactly this structure:
       "targetProfile": "Who this is for",
       "totalBudgetMin": 2500,
       "totalBudgetMax": 8000,
+      "imagePrompt": "Detailed fashion photography prompt for this outfit",
       "items": [...]
     }
   ]
 }
 
-Each outfit must follow the same item structure with portalProducts array containing Myntra and Amazon Fashion entries.`;
+Each outfit must follow the same item structure with portalProducts array containing Myntra and Amazon Fashion entries.
+CRITICAL URL RULES:
+- Myntra URLs MUST use: https://www.myntra.com/search?rawQuery=descriptive+search+terms
+- Amazon URLs MUST use: https://www.amazon.in/s?k=descriptive+search+terms&i=fashion
+- Use specific, natural search terms (color + material + type + gender). No extra query params.`;
 
 function detectOutfitCount(prompt: string): number {
   const p = prompt.toLowerCase();
@@ -108,6 +121,17 @@ function parseJSON(text: string): unknown {
   }
 }
 
+async function generateOutfitImage(imagePrompt: string): Promise<string | null> {
+  try {
+    const fullPrompt = `High-quality Indian fashion editorial photography. ${imagePrompt}. Professional lighting, clean background, style magazine aesthetic.`;
+    const buffer = await generateImageBuffer(fullPrompt, "1024x1024");
+    return `data:image/png;base64,${buffer.toString("base64")}`;
+  } catch (err) {
+    console.error("Image generation failed:", err);
+    return null;
+  }
+}
+
 export async function generateOutfits(prompt: string): Promise<unknown[]> {
   const count = detectOutfitCount(prompt);
   const isMulti = count > 1;
@@ -129,8 +153,23 @@ export async function generateOutfits(prompt: string): Promise<unknown[]> {
 
   const data = parseJSON(block.text) as Record<string, unknown>;
 
+  let outfits: Record<string, unknown>[];
   if (isMulti && "outfits" in data && Array.isArray(data.outfits)) {
-    return data.outfits as unknown[];
+    outfits = data.outfits as Record<string, unknown>[];
+  } else {
+    outfits = [data];
   }
-  return [data];
+
+  const outfitsWithImages = await Promise.all(
+    outfits.map(async (outfit) => {
+      const imagePrompt = outfit.imagePrompt as string | undefined;
+      if (imagePrompt) {
+        const outfitImage = await generateOutfitImage(imagePrompt);
+        return { ...outfit, outfitImage };
+      }
+      return outfit;
+    })
+  );
+
+  return outfitsWithImages;
 }
