@@ -504,20 +504,34 @@ export default function ResultsScreen() {
   }, [jobId]);
 
   // Lazy-load outfit images after outfit data arrives.
-  // Images are served from a separate endpoint to keep poll responses small.
+  // Images may still be generating in the background, so we retry with
+  // exponential backoff until available (max ~90 seconds).
   useEffect(() => {
     if (!jobId || !job || job.status !== "done") return;
-    job.outfits.forEach((_, idx) => {
-      if (imageFetchedRef.current.has(idx)) return;
-      imageFetchedRef.current.add(idx);
+
+    const fetchWithRetry = (idx: number, attempt = 0) => {
       fetch(getApiUrl(`/api/outfit/${jobId}/image/${idx}`))
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { outfitImage?: string } | null) => {
           if (d?.outfitImage) {
             setOutfitImages((prev) => ({ ...prev, [idx]: d.outfitImage! }));
+          } else if (attempt < 8) {
+            // Image still generating — retry with backoff (3s, 5s, 8s, 12s …)
+            const delay = Math.min(3000 + attempt * 2000, 15000);
+            setTimeout(() => fetchWithRetry(idx, attempt + 1), delay);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (attempt < 5) {
+            setTimeout(() => fetchWithRetry(idx, attempt + 1), 5000);
+          }
+        });
+    };
+
+    job.outfits.forEach((_, idx) => {
+      if (imageFetchedRef.current.has(idx)) return;
+      imageFetchedRef.current.add(idx);
+      fetchWithRetry(idx);
     });
   }, [jobId, job?.status, job?.outfits?.length]);
 

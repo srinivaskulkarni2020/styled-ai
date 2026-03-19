@@ -27,105 +27,33 @@ function buildSystemPrompt(options: OutfitOptions, multi: boolean): string {
     .filter((p) => PORTAL_URL_FORMATS[p])
     .map((p) => {
       const info = PORTAL_URL_FORMATS[p];
-      return `  - "${p}" | portalColor: "${info.color}" | URL format: ${info.urlTemplate.replace("{query}", "SEARCH_TERMS_HERE")}`;
+      return `  - "${p}" color:"${info.color}" url:${info.urlTemplate.replace("{query}", "TERMS")}`;
     })
     .join("\n");
 
-  const singleStructure = `{
-  "outfitTitle": "Catchy outfit name",
-  "styleDescription": "2-3 sentence style description",
-  "occasion": "Best occasion",
-  "targetProfile": "Who this is for",
-  "totalBudgetMin": ${budgetMin || 2000},
-  "totalBudgetMax": ${budgetMax || 8000},
-  "imagePrompt": "Detailed fashion photography prompt: garments, colors, styling, model, background",
-  "items": [
-    {
-      "id": "top",
-      "category": "Category name",
-      "description": "Specific item description",
-      "color": "Color/pattern",
-      "whyRecommended": "Why it works",
-      "portalProducts": [
-        {
-          "portal": "PORTAL_NAME",
-          "portalColor": "PORTAL_COLOR",
-          "productName": "Brand + product name with color and material",
-          "brand": "Brand name",
-          "price": 999,
-          "originalPrice": 1699,
-          "discountPercent": 41,
-          "rating": 4.3,
-          "reviewCount": 234,
-          "productUrl": "CONSTRUCTED_URL",
-          "isBestBuy": false,
-          "bestBuyReason": ""
-        }
-      ]
-    }
-  ]
-}`;
+  const itemSchema = `{"id":"top","category":"string","description":"string","color":"string","whyRecommended":"string","portalProducts":[{"portal":"NAME","portalColor":"COLOR","productName":"string","brand":"string","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":200,"productUrl":"URL","isBestBuy":false,"bestBuyReason":""}]}`;
 
-  const multiStructure = `{
-  "outfits": [
-    {
-      "outfitTitle": "Catchy outfit name",
-      "styleDescription": "2-3 sentence style description",
-      "occasion": "Best occasion",
-      "targetProfile": "Who this is for",
-      "totalBudgetMin": ${budgetMin || 2000},
-      "totalBudgetMax": ${budgetMax || 8000},
-      "imagePrompt": "Detailed fashion photography prompt",
-      "items": [
-        {
-          "id": "top",
-          "category": "Category name",
-          "description": "Specific item description",
-          "color": "Color/pattern",
-          "whyRecommended": "Why it works",
-          "portalProducts": [
-            {
-              "portal": "PORTAL_NAME",
-              "portalColor": "PORTAL_COLOR",
-              "productName": "Brand + product with color and material",
-              "brand": "Brand name",
-              "price": 999,
-              "originalPrice": 1699,
-              "discountPercent": 41,
-              "rating": 4.3,
-              "reviewCount": 234,
-              "productUrl": "CONSTRUCTED_URL",
-              "isBestBuy": false,
-              "bestBuyReason": ""
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}`;
+  const outfitSchema = `{"outfitTitle":"string","styleDescription":"2 sentences max","occasion":"string","targetProfile":"string","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"imagePrompt":"fashion photo description in 1 sentence","items":[${itemSchema}]}`;
 
-  return `You are an expert Indian fashion stylist AI. Generate ${multi ? `exactly ${outfitCount} distinct` : "a"} personalized outfit recommendation${multi ? "s" : ""}.
+  const schema = multi
+    ? `{"outfits":[${outfitSchema}]}`
+    : outfitSchema;
 
-CRITICAL: Return ONLY valid JSON. No markdown, no code blocks, no explanation. Just raw JSON.
+  return `You are an Indian fashion stylist AI. Generate ${multi ? `exactly ${outfitCount} distinct` : "one"} outfit recommendation${multi ? "s" : ""}.
 
-${multi ? `Return this structure:\n${multiStructure}` : `Return this structure:\n${singleStructure}`}
+RULES:
+- Return ONLY raw JSON, no markdown or code blocks
+- Each item needs exactly ${portals.length} portalProduct entries (one per portal)
+- Ratings ≥ ${minRating}, budget ₹${budgetMin || 1000}–₹${budgetMax || 50000}, real INR prices
+- 3–4 items per outfit (top, bottom, footwear, 1 accessory)
+- Replace TERMS in URLs with URL-encoded product search keywords
+- Keep descriptions concise
 
-PORTALS TO USE (generate one portalProduct entry per portal per item):
+PORTALS:
 ${portalLines}
 
-CRITICAL URL RULES:
-- Replace SEARCH_TERMS_HERE with URL-encoded natural search terms specific to the product (e.g. "women+floral+kurta+cotton")
-- Use only the URL formats shown above — no extra query params
-- Match the portalColor exactly as shown
-
-FILTERS TO APPLY:
-- Only recommend products with rating ≥ ${minRating} stars
-- Total outfit budget: ₹${budgetMin || 1000} – ₹${budgetMax || 50000}
-- Prices must reflect real Indian market prices in INR
-- Each item must have exactly ${portals.length} portalProduct entr${portals.length === 1 ? "y" : "ies"} (one per portal above)
-
-Include 3–5 outfit items (top, bottom, footwear, accessories as appropriate).`;
+OUTPUT SCHEMA:
+${schema}`;
 }
 
 function parseJSON(text: string): unknown {
@@ -142,9 +70,9 @@ function parseJSON(text: string): unknown {
   }
 }
 
-async function generateOutfitImage(imagePrompt: string): Promise<string | null> {
+export async function generateOutfitImage(imagePrompt: string): Promise<string | null> {
   try {
-    const fullPrompt = `High-quality Indian fashion editorial photography. ${imagePrompt}. Professional lighting, clean background, style magazine aesthetic.`;
+    const fullPrompt = `Indian fashion editorial photo. ${imagePrompt}. Professional lighting, clean white background, magazine quality.`;
     const buffer = await generateImageBuffer(fullPrompt, "1024x1024");
     return `data:image/png;base64,${buffer.toString("base64")}`;
   } catch (err) {
@@ -162,12 +90,12 @@ export async function generateOutfits(
 
   const systemMsg = buildSystemPrompt(options, isMulti);
   const userText = isMulti
-    ? `Generate exactly ${outfitCount} distinct complete outfits for: ${prompt}`
-    : `Create a complete outfit for: ${prompt}`;
+    ? `Generate exactly ${outfitCount} distinct outfits for: ${prompt}`
+    : `Create an outfit for: ${prompt}`;
 
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 8192,
+    model: "claude-haiku-4-5",
+    max_tokens: isMulti ? 6000 : 3500,
     system: systemMsg,
     messages: [{ role: "user", content: userText }],
   });
@@ -184,16 +112,5 @@ export async function generateOutfits(
     outfits = [data];
   }
 
-  const outfitsWithImages = await Promise.all(
-    outfits.map(async (outfit) => {
-      const imagePrompt = outfit.imagePrompt as string | undefined;
-      if (imagePrompt) {
-        const outfitImage = await generateOutfitImage(imagePrompt);
-        return { ...outfit, outfitImage };
-      }
-      return outfit;
-    })
-  );
-
-  return outfitsWithImages;
+  return outfits;
 }

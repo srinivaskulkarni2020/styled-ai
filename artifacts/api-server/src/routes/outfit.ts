@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { outfitJobsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { generateOutfits, type OutfitOptions } from "../lib/outfitAI.js";
+import { generateOutfits, generateOutfitImage, type OutfitOptions } from "../lib/outfitAI.js";
 
 const router: IRouter = Router();
 
@@ -13,9 +13,6 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
 }
 
-// Strip base64 image data from outfit objects before sending over the wire.
-// Images are served via a dedicated /outfit/:jobId/image/:idx endpoint so
-// the main poll response stays small enough for React Native's fetch layer.
 function stripImages(outfits: unknown[]): unknown[] {
   return outfits.map((o) => {
     const outfit = o as Record<string, unknown>;
@@ -24,13 +21,42 @@ function stripImages(outfits: unknown[]): unknown[] {
   });
 }
 
+// Phase 2: generate images after job is already "done", update DB silently.
+async function generateImagesInBackground(
+  jobId: string,
+  outfits: Record<string, unknown>[]
+): Promise<void> {
+  const updated = await Promise.all(
+    outfits.map(async (outfit) => {
+      const imagePrompt = outfit.imagePrompt as string | undefined;
+      if (imagePrompt) {
+        const outfitImage = await generateOutfitImage(imagePrompt);
+        return { ...outfit, outfitImage };
+      }
+      return outfit;
+    })
+  );
+
+  await db
+    .update(outfitJobsTable)
+    .set({ outfits: updated as unknown[] })
+    .where(eq(outfitJobsTable.jobId, jobId));
+}
+
 async function runJob(jobId: string, prompt: string, options: OutfitOptions): Promise<void> {
   try {
-    const outfits = await generateOutfits(prompt, options);
+    // Phase 1: Claude generates outfit data — mark done immediately when ready
+    const outfits = await generateOutfits(prompt, options) as Record<string, unknown>[];
+
     await db
       .update(outfitJobsTable)
       .set({ status: "done", outfits: outfits as unknown[] })
       .where(eq(outfitJobsTable.jobId, jobId));
+
+    // Phase 2: generate images in the background — client lazy-loads them anyway
+    generateImagesInBackground(jobId, outfits).catch((err) =>
+      console.error(`[Job ${jobId}] Image generation error:`, err)
+    );
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error(`[Job ${jobId}] Error:`, errorMsg);
@@ -107,8 +133,6 @@ router.get("/outfit/poll/:jobId", async (req, res) => {
   });
 });
 
-// Dedicated image endpoint — returns only the base64 image for one outfit.
-// The mobile client calls this lazily after outfit data has rendered.
 router.get("/outfit/:jobId/image/:idx", async (req, res) => {
   const { jobId, idx } = req.params;
   const outfitIndex = parseInt(idx, 10);
@@ -133,7 +157,7 @@ router.get("/outfit/:jobId/image/:idx", async (req, res) => {
   const outfit = outfits[outfitIndex];
 
   if (!outfit?.outfitImage) {
-    res.status(404).json({ error: "Image not available" });
+    res.status(404).json({ error: "Image not available yet" });
     return;
   }
 
