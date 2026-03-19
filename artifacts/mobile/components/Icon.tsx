@@ -24,6 +24,7 @@ type FeatherName =
   | "layers"
   | "lock"
   | "map-pin"
+  | "maximize"
   | "plus"
   | "shopping-bag"
   | "star"
@@ -191,6 +192,16 @@ export function Icon({ name, size = 24, color = "#000", style }: IconProps) {
             <Path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" stroke={stroke} strokeWidth={sw} {...STROKE_PROPS} />
             <Polyline points="15 3 21 3 21 9" stroke={stroke} strokeWidth={sw} {...STROKE_PROPS} />
             <Line x1="10" y1="14" x2="21" y2="3" stroke={stroke} strokeWidth={sw} strokeLinecap="round" />
+          </>
+        );
+
+      case "maximize":
+        return (
+          <>
+            <Polyline points="15 3 21 3 21 9" stroke={stroke} strokeWidth={sw} {...STROKE_PROPS} />
+            <Polyline points="9 21 3 21 3 15" stroke={stroke} strokeWidth={sw} {...STROKE_PROPS} />
+            <Line x1="21" y1="3" x2="14" y2="10" stroke={stroke} strokeWidth={sw} strokeLinecap="round" />
+            <Line x1="3" y1="21" x2="10" y2="14" stroke={stroke} strokeWidth={sw} strokeLinecap="round" />
           </>
         );
 

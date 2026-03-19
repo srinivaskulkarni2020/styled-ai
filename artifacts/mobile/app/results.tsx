@@ -7,9 +7,11 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -60,6 +62,7 @@ type JobData = {
   prompt: string;
   outfits: Outfit[];
   productsReady?: boolean;
+  imageReady?: boolean;
   error?: string | null;
 };
 
@@ -498,11 +501,13 @@ export default function ResultsScreen() {
   const [job, setJob] = useState<JobData | null>(null);
   const [activeTab, setActiveTab] = useState(0);
   const [outfitImages, setOutfitImages] = useState<Record<number, string>>({});
-  const [generatingImage, setGeneratingImage] = useState<Record<number, boolean>>({});
+  const [imageLoading, setImageLoading] = useState<Record<number, boolean>>({});
+  const [fullScreenImage, setFullScreenImage] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [totalTime, setTotalTime] = useState<number | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const productsPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const imagePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef(Date.now());
 
@@ -549,8 +554,7 @@ export default function ResultsScreen() {
     };
   }, [jobId]);
 
-  // Products poll (every 2s — much faster than before)
-  // Stops as soon as server reports productsReady=true.
+  // Products poll (every 2s) — stops when productsReady=true
   useEffect(() => {
     if (!jobId || !job || job.status !== "done") return;
     if (job.productsReady) return;
@@ -574,29 +578,65 @@ export default function ResultsScreen() {
     };
   }, [jobId, job?.status, job?.productsReady]);
 
-  // On-demand image generation triggered by user tapping "Visualize Outfit"
-  const generateImage = async (idx: number) => {
-    if (generatingImage[idx] || outfitImages[idx]) return;
-    setGeneratingImage((prev) => ({ ...prev, [idx]: true }));
-    try {
-      const res = await fetch(getApiUrl(`/api/outfit/${jobId}/image/${idx}`));
-      if (res.ok) {
-        const d = (await res.json()) as { outfitImage?: string };
-        if (d.outfitImage) {
-          setOutfitImages((prev) => ({ ...prev, [idx]: d.outfitImage! }));
+  // Auto-image poll (every 4s) — starts after job is done, stops when imageReady=true
+  useEffect(() => {
+    if (!jobId || !job || job.status !== "done") return;
+    if (job.imageReady) return;
+
+    // Mark all outfits as loading
+    const outfitCount = job.outfits.length;
+    setImageLoading((prev) => {
+      const next = { ...prev };
+      for (let i = 0; i < outfitCount; i++) { if (!next[i]) next[i] = true; }
+      return next;
+    });
+
+    const pollImage = async () => {
+      try {
+        const res = await fetch(getApiUrl(`/api/outfit/poll/${jobId}`));
+        if (!res.ok) return;
+        const data = (await res.json()) as JobData;
+        if (data.imageReady) {
+          setJob(data);
+          if (imagePollRef.current) { clearInterval(imagePollRef.current); imagePollRef.current = null; }
+          // Fetch each image
+          data.outfits.forEach((_, i) => {
+            if (outfitImages[i]) return;
+            fetch(getApiUrl(`/api/outfit/${jobId}/image/${i}`))
+              .then((r) => r.ok ? r.json() : null)
+              .then((d: { outfitImage?: string } | null) => {
+                if (d?.outfitImage) {
+                  setOutfitImages((prev) => ({ ...prev, [i]: d.outfitImage! }));
+                  setImageLoading((prev) => ({ ...prev, [i]: false }));
+                }
+              })
+              .catch(() => { setImageLoading((prev) => ({ ...prev, [i]: false })); });
+          });
         }
-      }
-    } catch (e) {
-      console.error("Image gen error:", e);
-    } finally {
-      setGeneratingImage((prev) => ({ ...prev, [idx]: false }));
-    }
+      } catch {}
+    };
+
+    imagePollRef.current = setInterval(pollImage, 4000);
+    return () => {
+      if (imagePollRef.current) clearInterval(imagePollRef.current);
+    };
+  }, [jobId, job?.status, job?.imageReady]);
+
+  // When image becomes ready, stop loading state
+  useEffect(() => {
+    if (!job?.imageReady) return;
+    if (imagePollRef.current) { clearInterval(imagePollRef.current); imagePollRef.current = null; }
+  }, [job?.imageReady]);
+
+  const handleImageTap = (imageUri: string) => {
+    setFullScreenImage(imageUri);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   };
 
   const outfits = job?.outfits ?? [];
   const currentOutfit = outfits[activeTab] ?? outfits[0];
   const currentImage = outfitImages[activeTab] ?? null;
-  const isGeneratingImage = generatingImage[activeTab] ?? false;
+  const isImageLoading = imageLoading[activeTab] ?? (job?.status === "done" && !job?.imageReady);
 
   return (
     <View
@@ -692,9 +732,12 @@ export default function ResultsScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* AI Outfit Visualizer — on-demand only */}
+          {/* AI Outfit Image — auto-generated in background */}
           {currentImage ? (
-            <View style={resultStyles.outfitImageContainer}>
+            <Pressable
+              onPress={() => handleImageTap(currentImage)}
+              style={({ pressed }) => [resultStyles.outfitImageContainer, pressed && { opacity: 0.92 }]}
+            >
               <Image
                 source={{ uri: currentImage }}
                 style={resultStyles.outfitImage}
@@ -704,27 +747,44 @@ export default function ResultsScreen() {
                 <Icon name="zap" size={10} color="#fff" />
                 <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
               </View>
-            </View>
-          ) : (
-            <Pressable
-              onPress={() => { generateImage(activeTab); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
-              style={({ pressed }) => [resultStyles.visualizeBtn, pressed && { opacity: 0.8 }]}
-              disabled={isGeneratingImage}
-            >
-              {isGeneratingImage ? (
-                <>
-                  <ActivityIndicator size="small" color={Colors.light.tint} />
-                  <Text style={resultStyles.visualizeBtnText}>Creating AI look... (~30s)</Text>
-                </>
-              ) : (
-                <>
-                  <Icon name="zap" size={15} color={Colors.light.tint} />
-                  <Text style={resultStyles.visualizeBtnText}>Visualize This Outfit</Text>
-                  <Text style={resultStyles.visualizeBtnSub}>AI image · ~30s</Text>
-                </>
-              )}
+              <View style={resultStyles.imageTapHint}>
+                <Icon name="maximize" size={12} color="rgba(255,255,255,0.9)" />
+                <Text style={resultStyles.imageTapHintText}>Tap to expand</Text>
+              </View>
             </Pressable>
-          )}
+          ) : isImageLoading ? (
+            <View style={resultStyles.imageSkeleton}>
+              <ActivityIndicator size="small" color={Colors.light.tint} style={{ marginBottom: 8 }} />
+              <Text style={resultStyles.imageSkeletonText}>Generating your AI look...</Text>
+              <Text style={resultStyles.imageSkeletonSub}>~30 seconds</Text>
+            </View>
+          ) : null}
+
+          {/* Full-screen image modal */}
+          <Modal
+            visible={!!fullScreenImage}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setFullScreenImage(null)}
+            statusBarTranslucent
+          >
+            <StatusBar hidden />
+            <View style={resultStyles.modalOverlay}>
+              <Pressable
+                style={resultStyles.modalClose}
+                onPress={() => { setFullScreenImage(null); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
+              >
+                <Icon name="x" size={22} color="#fff" />
+              </Pressable>
+              {fullScreenImage && (
+                <Image
+                  source={{ uri: fullScreenImage }}
+                  style={resultStyles.modalImage}
+                  contentFit="contain"
+                />
+              )}
+            </View>
+          </Modal>
 
           {/* Outfit overview */}
           <View style={resultStyles.overview}>
@@ -922,29 +982,65 @@ const resultStyles = StyleSheet.create({
     fontSize: 11,
     color: "#fff",
   },
-  visualizeBtn: {
-    flexDirection: "row",
+  imageSkeleton: {
+    aspectRatio: 1,
+    borderRadius: 20,
+    backgroundColor: Colors.light.backgroundSecondary,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    borderWidth: 1.5,
-    borderColor: Colors.light.tint,
-    borderStyle: "dashed",
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 20,
     marginBottom: 16,
-    backgroundColor: Colors.light.tintLight,
   },
-  visualizeBtnText: {
-    fontFamily: "Inter_600SemiBold",
+  imageSkeletonText: {
+    fontFamily: "Inter_500Medium",
     fontSize: 14,
-    color: Colors.light.tint,
+    color: Colors.light.textSecondary,
   },
-  visualizeBtnSub: {
+  imageSkeletonSub: {
     fontFamily: "Inter_400Regular",
     fontSize: 12,
     color: Colors.light.textTertiary,
+    marginTop: 4,
+  },
+  imageTapHint: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  imageTapHintText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 11,
+    color: "rgba(255,255,255,0.9)",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.95)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalClose: {
+    position: "absolute",
+    top: 52,
+    right: 20,
+    zIndex: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(255,255,255,0.15)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalImage: {
+    width: "100%",
+    height: "80%",
   },
   emptyItems: {
     alignItems: "center",

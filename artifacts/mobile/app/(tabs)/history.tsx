@@ -223,7 +223,7 @@ export default function HistoryScreen() {
             style={histStyles.ctaBtn}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.push("/(tabs)/");
+              router.push("/");
             }}
           >
             <Icon name="zap" size={14} color="#fff" />
