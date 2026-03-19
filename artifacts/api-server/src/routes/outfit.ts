@@ -4,7 +4,7 @@ import { outfitJobsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
 import {
   generateOutfitStructures,
-  generatePortalProductsForOutfit,
+  generatePortalProducts,
   generateOutfitImage,
   type OutfitOptions,
 } from "../lib/outfitAI.js";
@@ -27,82 +27,49 @@ function stripImages(outfits: unknown[]): unknown[] {
 }
 
 async function runJob(jobId: string, prompt: string, options: OutfitOptions): Promise<void> {
+  const t0 = Date.now();
   try {
-    // ── Phase 1: Fast outfit structure (~4-6s) ──────────────────────────────
-    console.log(`[Job ${jobId}] Phase 1: generating outfit structure…`);
-    const outfits = await generateOutfitStructures(prompt, options);
+    console.log(`[Job ${jobId}] Starting Phase 1 (structure) + Phase 2 (products) in PARALLEL…`);
 
-    // Mark done immediately — client can show outfit cards right away
+    // ── Launch BOTH calls simultaneously ─────────────────────────────────────
+    const structurePromise = generateOutfitStructures(prompt, options);
+    const productsPromise = generatePortalProducts(prompt, options);
+
+    // ── Phase 1 completes first (~4-6s) — mark done so client can render ─────
+    const outfits = await structurePromise;
+    console.log(`[Job ${jobId}] Phase 1 done in ${Date.now() - t0}ms. Marking done…`);
+
     await db
       .update(outfitJobsTable)
       .set({ status: "done", outfits: outfits as unknown[] })
       .where(eq(outfitJobsTable.jobId, jobId));
 
-    console.log(`[Job ${jobId}] Phase 1 done. Starting background phases…`);
+    // ── Phase 2 products complete shortly after (~2-6s after Phase 1) ────────
+    const itemProducts = await productsPromise.catch((err) => {
+      console.error(`[Job ${jobId}] Products error:`, err);
+      return {} as Record<string, unknown[]>;
+    });
+    console.log(`[Job ${jobId}] Phase 2 done in ${Date.now() - t0}ms. Merging products…`);
 
-    // ── Phase 2a: Portal products (background) ──────────────────────────────
-    // Each outfit's items currently have portalProducts: []
-    // Run product generation per outfit in parallel, then update DB
-    const addProducts = (async () => {
-      try {
-        const withProducts = await Promise.all(
-          outfits.map((outfit) =>
-            generatePortalProductsForOutfit(outfit as Record<string, unknown>, options).catch((err) => {
-              console.error(`[Job ${jobId}] Product gen error:`, err);
-              return outfit as Record<string, unknown>;
-            })
-          )
-        );
-        // Preserve any images already in the DB row
-        const current = await db.select().from(outfitJobsTable).where(eq(outfitJobsTable.jobId, jobId)).limit(1);
-        const storedOutfits = (current[0]?.outfits ?? []) as Record<string, unknown>[];
-        const merged = withProducts.map((o, i) => ({
-          ...o,
-          outfitImage: storedOutfits[i]?.outfitImage,
-        }));
-        await db
-          .update(outfitJobsTable)
-          .set({ outfits: merged as unknown[] })
-          .where(eq(outfitJobsTable.jobId, jobId));
-        console.log(`[Job ${jobId}] Portal products added.`);
-      } catch (err) {
-        console.error(`[Job ${jobId}] Products phase error:`, err);
-      }
-    })();
+    if (itemProducts && Object.keys(itemProducts).length > 0) {
+      const withProducts = outfits.map((outfit) => {
+        const items = (outfit.items as Record<string, unknown>[]) ?? [];
+        return {
+          ...outfit,
+          items: items.map((item) => ({
+            ...item,
+            // Match by item.id ("top", "bottom", "footwear")
+            portalProducts: itemProducts[item.id as string] ?? [],
+          })),
+        };
+      });
 
-    // ── Phase 2b: AI images (background) ────────────────────────────────────
-    const addImages = (async () => {
-      try {
-        const imagesMap: Record<number, string> = {};
-        await Promise.all(
-          outfits.map(async (outfit, idx) => {
-            const imagePrompt = (outfit as Record<string, unknown>).imagePrompt as string | undefined;
-            if (imagePrompt) {
-              const img = await generateOutfitImage(imagePrompt);
-              if (img) imagesMap[idx] = img;
-            }
-          })
-        );
-        if (Object.keys(imagesMap).length > 0) {
-          const current = await db.select().from(outfitJobsTable).where(eq(outfitJobsTable.jobId, jobId)).limit(1);
-          const stored = (current[0]?.outfits ?? []) as Record<string, unknown>[];
-          const withImgs = stored.map((o, i) => ({
-            ...o,
-            outfitImage: imagesMap[i] ?? o.outfitImage,
-          }));
-          await db
-            .update(outfitJobsTable)
-            .set({ outfits: withImgs as unknown[] })
-            .where(eq(outfitJobsTable.jobId, jobId));
-          console.log(`[Job ${jobId}] Images added.`);
-        }
-      } catch (err) {
-        console.error(`[Job ${jobId}] Image phase error:`, err);
-      }
-    })();
-
-    // Let both background phases run without blocking
-    Promise.all([addProducts, addImages]).catch(console.error);
+      await db
+        .update(outfitJobsTable)
+        .set({ outfits: withProducts as unknown[] })
+        .where(eq(outfitJobsTable.jobId, jobId));
+      console.log(`[Job ${jobId}] Products saved. Total elapsed: ${Date.now() - t0}ms`);
+    }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error(`[Job ${jobId}] Fatal error:`, errorMsg);
@@ -113,6 +80,7 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
   }
 }
 
+// ── POST /api/outfit/start ────────────────────────────────────────────────────
 router.post("/outfit/start", async (req, res) => {
   const { prompt, portals, minRating, budgetMin, budgetMax, outfitCount } = req.body as {
     prompt?: string;
@@ -153,6 +121,7 @@ router.post("/outfit/start", async (req, res) => {
   res.json({ jobId, status: "analyzing" });
 });
 
+// ── GET /api/outfit/poll/:jobId ───────────────────────────────────────────────
 router.get("/outfit/poll/:jobId", async (req, res) => {
   const { jobId } = req.params;
   const jobs = await db
@@ -168,17 +137,31 @@ router.get("/outfit/poll/:jobId", async (req, res) => {
 
   const job = jobs[0];
   const rawOutfits = (job.outfits ?? []) as unknown[];
+  const stripped = stripImages(rawOutfits);
+
+  // Tell the client whether products are loaded (any item has portalProducts > 0)
+  const productsReady =
+    stripped.length > 0 &&
+    (stripped as Record<string, unknown>[]).every((o) => {
+      const items = (o.items as Record<string, unknown>[]) ?? [];
+      return items.every((it) => {
+        const pp = (it.portalProducts as unknown[]) ?? [];
+        return pp.length > 0;
+      });
+    });
 
   res.json({
     jobId: job.jobId,
     status: job.status,
     prompt: job.prompt,
-    outfits: stripImages(rawOutfits),
+    outfits: stripped,
+    productsReady,
     error: job.error ?? null,
     createdAt: job.createdAt?.toISOString() ?? new Date().toISOString(),
   });
 });
 
+// ── GET /api/outfit/:jobId/image/:idx  (on-demand) ───────────────────────────
 router.get("/outfit/:jobId/image/:idx", async (req, res) => {
   const { jobId, idx } = req.params;
   const outfitIndex = parseInt(idx, 10);
@@ -202,14 +185,50 @@ router.get("/outfit/:jobId/image/:idx", async (req, res) => {
   const outfits = (jobs[0].outfits ?? []) as Record<string, unknown>[];
   const outfit = outfits[outfitIndex];
 
-  if (!outfit?.outfitImage) {
-    res.status(404).json({ error: "Image not available yet" });
+  // Already generated — serve from DB
+  if (outfit?.outfitImage) {
+    res.json({ outfitImage: outfit.outfitImage, cached: true });
     return;
   }
 
-  res.json({ outfitImage: outfit.outfitImage });
+  // Generate on demand
+  if (!outfit) {
+    res.status(404).json({ error: "Outfit not found" });
+    return;
+  }
+
+  const imagePrompt = outfit.imagePrompt as string | undefined;
+  const styleDescription = outfit.styleDescription as string | undefined;
+  const title = outfit.outfitTitle as string | undefined;
+  const prompt = imagePrompt || [title, styleDescription].filter(Boolean).join(". ");
+
+  if (!prompt) {
+    res.status(400).json({ error: "No image prompt available" });
+    return;
+  }
+
+  try {
+    const imgData = await generateOutfitImage(prompt);
+    if (!imgData) {
+      res.status(503).json({ error: "Image generation failed" });
+      return;
+    }
+
+    // Save to DB
+    outfits[outfitIndex] = { ...outfit, outfitImage: imgData };
+    await db
+      .update(outfitJobsTable)
+      .set({ outfits: outfits as unknown[] })
+      .where(eq(outfitJobsTable.jobId, jobId));
+
+    res.json({ outfitImage: imgData, cached: false });
+  } catch (err) {
+    console.error("On-demand image error:", err);
+    res.status(503).json({ error: "Image generation failed" });
+  }
 });
 
+// ── GET /api/outfit/history ───────────────────────────────────────────────────
 router.get("/outfit/history", async (_req, res) => {
   const jobs = await db
     .select()

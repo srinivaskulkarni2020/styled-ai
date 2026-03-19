@@ -59,6 +59,7 @@ type JobData = {
   status: string;
   prompt: string;
   outfits: Outfit[];
+  productsReady?: boolean;
   error?: string | null;
 };
 
@@ -490,12 +491,13 @@ export default function ResultsScreen() {
   const [job, setJob] = useState<JobData | null>(null);
   const [activeTab, setActiveTab] = useState(0);
   const [outfitImages, setOutfitImages] = useState<Record<number, string>>({});
+  const [generatingImage, setGeneratingImage] = useState<Record<number, boolean>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const productsPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const imageFetchedRef = useRef<Set<number>>(new Set());
 
   const isWeb = Platform.OS === "web";
 
+  // Main status poll (every 3s until done/error)
   useEffect(() => {
     if (!jobId) return;
 
@@ -523,75 +525,54 @@ export default function ResultsScreen() {
     };
   }, [jobId]);
 
-  // Lazy-load outfit images after outfit data arrives.
-  // Images may still be generating in the background, so we retry with
-  // exponential backoff until available (max ~90 seconds).
+  // Products poll (every 2s — much faster than before)
+  // Stops as soon as server reports productsReady=true.
   useEffect(() => {
     if (!jobId || !job || job.status !== "done") return;
-
-    const fetchWithRetry = (idx: number, attempt = 0) => {
-      fetch(getApiUrl(`/api/outfit/${jobId}/image/${idx}`))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { outfitImage?: string } | null) => {
-          if (d?.outfitImage) {
-            setOutfitImages((prev) => ({ ...prev, [idx]: d.outfitImage! }));
-          } else if (attempt < 8) {
-            // Image still generating — retry with backoff (3s, 5s, 8s, 12s …)
-            const delay = Math.min(3000 + attempt * 2000, 15000);
-            setTimeout(() => fetchWithRetry(idx, attempt + 1), delay);
-          }
-        })
-        .catch(() => {
-          if (attempt < 5) {
-            setTimeout(() => fetchWithRetry(idx, attempt + 1), 5000);
-          }
-        });
-    };
-
-    job.outfits.forEach((_, idx) => {
-      if (imageFetchedRef.current.has(idx)) return;
-      imageFetchedRef.current.add(idx);
-      fetchWithRetry(idx);
-    });
-  }, [jobId, job?.status, job?.outfits?.length]);
-
-  // Re-poll outfit data until portal products arrive (Phase 2 is background).
-  // Stops once all outfits have at least one item with products populated.
-  useEffect(() => {
-    if (!jobId || !job || job.status !== "done") return;
-
-    const hasProducts = job.outfits.every(
-      (o) => (o.items?.[0]?.portalProducts?.length ?? 0) > 0
-    );
-    if (hasProducts) {
-      if (productsPollRef.current) clearInterval(productsPollRef.current);
-      return;
-    }
+    if (job.productsReady) return;
 
     const pollProducts = async () => {
       try {
         const res = await fetch(getApiUrl(`/api/outfit/poll/${jobId}`));
         if (!res.ok) return;
         const data = (await res.json()) as JobData;
-        const ready = data.outfits.every(
-          (o) => (o.items?.[0]?.portalProducts?.length ?? 0) > 0
-        );
         setJob(data);
-        if (ready && productsPollRef.current) {
+        if (data.productsReady && productsPollRef.current) {
           clearInterval(productsPollRef.current);
+          productsPollRef.current = null;
         }
       } catch {}
     };
 
-    productsPollRef.current = setInterval(pollProducts, 4000);
+    productsPollRef.current = setInterval(pollProducts, 2000);
     return () => {
       if (productsPollRef.current) clearInterval(productsPollRef.current);
     };
-  }, [jobId, job?.status, job?.outfits]);
+  }, [jobId, job?.status, job?.productsReady]);
+
+  // On-demand image generation triggered by user tapping "Visualize Outfit"
+  const generateImage = async (idx: number) => {
+    if (generatingImage[idx] || outfitImages[idx]) return;
+    setGeneratingImage((prev) => ({ ...prev, [idx]: true }));
+    try {
+      const res = await fetch(getApiUrl(`/api/outfit/${jobId}/image/${idx}`));
+      if (res.ok) {
+        const d = (await res.json()) as { outfitImage?: string };
+        if (d.outfitImage) {
+          setOutfitImages((prev) => ({ ...prev, [idx]: d.outfitImage! }));
+        }
+      }
+    } catch (e) {
+      console.error("Image gen error:", e);
+    } finally {
+      setGeneratingImage((prev) => ({ ...prev, [idx]: false }));
+    }
+  };
 
   const outfits = job?.outfits ?? [];
   const currentOutfit = outfits[activeTab] ?? outfits[0];
   const currentImage = outfitImages[activeTab] ?? null;
+  const isGeneratingImage = generatingImage[activeTab] ?? false;
 
   return (
     <View
@@ -679,27 +660,39 @@ export default function ResultsScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* Outfit image — loads lazily via a separate API call */}
-          <View style={resultStyles.outfitImageContainer}>
-            {currentImage ? (
-              <>
-                <Image
-                  source={{ uri: currentImage }}
-                  style={resultStyles.outfitImage}
-                  contentFit="cover"
-                />
-                <View style={resultStyles.outfitImageBadge}>
-                  <Icon name="zap" size={10} color="#fff" />
-                  <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
-                </View>
-              </>
-            ) : (
-              <View style={resultStyles.outfitImagePlaceholder}>
-                <ActivityIndicator size="small" color={Colors.light.tint} />
-                <Text style={resultStyles.outfitImagePlaceholderText}>Generating look...</Text>
+          {/* AI Outfit Visualizer — on-demand only */}
+          {currentImage ? (
+            <View style={resultStyles.outfitImageContainer}>
+              <Image
+                source={{ uri: currentImage }}
+                style={resultStyles.outfitImage}
+                contentFit="cover"
+              />
+              <View style={resultStyles.outfitImageBadge}>
+                <Icon name="zap" size={10} color="#fff" />
+                <Text style={resultStyles.outfitImageBadgeText}>AI Generated Look</Text>
               </View>
-            )}
-          </View>
+            </View>
+          ) : (
+            <Pressable
+              onPress={() => { generateImage(activeTab); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
+              style={({ pressed }) => [resultStyles.visualizeBtn, pressed && { opacity: 0.8 }]}
+              disabled={isGeneratingImage}
+            >
+              {isGeneratingImage ? (
+                <>
+                  <ActivityIndicator size="small" color={Colors.light.tint} />
+                  <Text style={resultStyles.visualizeBtnText}>Creating AI look... (~30s)</Text>
+                </>
+              ) : (
+                <>
+                  <Icon name="zap" size={15} color={Colors.light.tint} />
+                  <Text style={resultStyles.visualizeBtnText}>Visualize This Outfit</Text>
+                  <Text style={resultStyles.visualizeBtnSub}>AI image · ~30s</Text>
+                </>
+              )}
+            </Pressable>
+          )}
 
           {/* Outfit overview */}
           <View style={resultStyles.overview}>
@@ -872,7 +865,7 @@ const resultStyles = StyleSheet.create({
   outfitImageContainer: {
     borderRadius: 20,
     overflow: "hidden",
-    marginBottom: 20,
+    marginBottom: 16,
     position: "relative",
     aspectRatio: 1,
   },
@@ -897,14 +890,26 @@ const resultStyles = StyleSheet.create({
     fontSize: 11,
     color: "#fff",
   },
-  outfitImagePlaceholder: {
-    flex: 1,
+  visualizeBtn: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: Colors.light.backgroundSecondary,
+    borderWidth: 1.5,
+    borderColor: Colors.light.tint,
+    borderStyle: "dashed",
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    marginBottom: 16,
+    backgroundColor: Colors.light.tintLight,
   },
-  outfitImagePlaceholderText: {
+  visualizeBtnText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 14,
+    color: Colors.light.tint,
+  },
+  visualizeBtnSub: {
     fontFamily: "Inter_400Regular",
     fontSize: 12,
     color: Colors.light.textTertiary,
