@@ -20,31 +20,59 @@ export interface OutfitOptions {
   outfitCount: number;
 }
 
+// Extract the FIRST complete JSON object by tracking brace depth.
+// This handles the case where Claude adds explanation text after the closing }.
+function extractFirstJsonObject(text: string): string | null {
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let start = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (escape) { escape = false; continue; }
+    if (c === "\\" && inString) { escape = true; continue; }
+    if (c === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (c === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (c === "}") {
+      depth--;
+      if (depth === 0 && start !== -1) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 function parseJSON(text: string): unknown {
   let t = text.trim();
-  if (t.startsWith("```")) {
-    t = t.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "").trim();
-  }
+  // Strip all markdown code fences (``` anywhere in text)
+  t = t.replace(/```[a-z]*\n?/g, "").replace(/\n?```/g, "").trim();
+
+  // Try direct parse first
   try {
     return JSON.parse(t);
   } catch {
-    const m = t.match(/\{[\s\S]*\}/);
-    if (m) {
+    // Extract the first properly-balanced JSON object
+    const extracted = extractFirstJsonObject(t);
+    if (extracted) {
       try {
-        return JSON.parse(m[0]);
+        return JSON.parse(extracted);
       } catch {
-        const fixed = m[0]
+        // Try fixing trailing commas
+        const fixed = extracted
           .replace(/,\s*([\]}])/g, "$1")
           .replace(/[\u0000-\u001F]/g, " ");
         try {
           return JSON.parse(fixed);
         } catch (e) {
-          console.error("[parseJSON] Failed. Raw snippet:", t.slice(0, 400));
+          console.error("[parseJSON] Failed after all fixes. Snippet:", t.slice(0, 400));
           throw new Error(`JSON parse failed: ${e}`);
         }
       }
     }
-    throw new Error("No valid JSON block found in AI response");
+    console.error("[parseJSON] No JSON object found. Snippet:", t.slice(0, 400));
+    throw new Error("No valid JSON object found in AI response");
   }
 }
 
