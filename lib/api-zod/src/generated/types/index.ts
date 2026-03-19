@@ -6,4 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./errorResponse";
 export * from "./healthStatus";
+export * from "./outfit";
+export * from "./outfitItem";
+export * from "./outfitJob";
+export * from "./outfitJobResponse";
+export * from "./outfitRequest";
+export * from "./portalProduct";

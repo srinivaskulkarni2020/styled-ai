@@ -5,18 +5,27 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
+  MutationFunction,
   QueryFunction,
   QueryKey,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
 } from "@tanstack/react-query";
 
-import type { HealthStatus } from "./api.schemas";
+import type {
+  ErrorResponse,
+  HealthStatus,
+  OutfitJob,
+  OutfitJobResponse,
+  OutfitRequest,
+} from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
-import type { ErrorType } from "../custom-fetch";
+import type { ErrorType, BodyType } from "../custom-fetch";
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -92,6 +101,254 @@ export function useHealthCheck<
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getHealthCheckQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Start outfit generation
+ */
+export const getStartOutfitUrl = () => {
+  return `/api/outfit/start`;
+};
+
+export const startOutfit = async (
+  outfitRequest: OutfitRequest,
+  options?: RequestInit,
+): Promise<OutfitJobResponse> => {
+  return customFetch<OutfitJobResponse>(getStartOutfitUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(outfitRequest),
+  });
+};
+
+export const getStartOutfitMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof startOutfit>>,
+    TError,
+    { data: BodyType<OutfitRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof startOutfit>>,
+  TError,
+  { data: BodyType<OutfitRequest> },
+  TContext
+> => {
+  const mutationKey = ["startOutfit"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof startOutfit>>,
+    { data: BodyType<OutfitRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return startOutfit(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type StartOutfitMutationResult = NonNullable<
+  Awaited<ReturnType<typeof startOutfit>>
+>;
+export type StartOutfitMutationBody = BodyType<OutfitRequest>;
+export type StartOutfitMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Start outfit generation
+ */
+export const useStartOutfit = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof startOutfit>>,
+    TError,
+    { data: BodyType<OutfitRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof startOutfit>>,
+  TError,
+  { data: BodyType<OutfitRequest> },
+  TContext
+> => {
+  return useMutation(getStartOutfitMutationOptions(options));
+};
+
+/**
+ * @summary Poll outfit job status
+ */
+export const getPollOutfitUrl = (jobId: string) => {
+  return `/api/outfit/poll/${jobId}`;
+};
+
+export const pollOutfit = async (
+  jobId: string,
+  options?: RequestInit,
+): Promise<OutfitJob> => {
+  return customFetch<OutfitJob>(getPollOutfitUrl(jobId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getPollOutfitQueryKey = (jobId: string) => {
+  return [`/api/outfit/poll/${jobId}`] as const;
+};
+
+export const getPollOutfitQueryOptions = <
+  TData = Awaited<ReturnType<typeof pollOutfit>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  jobId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof pollOutfit>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getPollOutfitQueryKey(jobId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof pollOutfit>>> = ({
+    signal,
+  }) => pollOutfit(jobId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!jobId,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof pollOutfit>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type PollOutfitQueryResult = NonNullable<
+  Awaited<ReturnType<typeof pollOutfit>>
+>;
+export type PollOutfitQueryError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Poll outfit job status
+ */
+
+export function usePollOutfit<
+  TData = Awaited<ReturnType<typeof pollOutfit>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  jobId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof pollOutfit>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getPollOutfitQueryOptions(jobId, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Get outfit history
+ */
+export const getGetOutfitHistoryUrl = () => {
+  return `/api/outfit/history`;
+};
+
+export const getOutfitHistory = async (
+  options?: RequestInit,
+): Promise<OutfitJob[]> => {
+  return customFetch<OutfitJob[]>(getGetOutfitHistoryUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetOutfitHistoryQueryKey = () => {
+  return [`/api/outfit/history`] as const;
+};
+
+export const getGetOutfitHistoryQueryOptions = <
+  TData = Awaited<ReturnType<typeof getOutfitHistory>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getOutfitHistory>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetOutfitHistoryQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getOutfitHistory>>
+  > = ({ signal }) => getOutfitHistory({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getOutfitHistory>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetOutfitHistoryQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getOutfitHistory>>
+>;
+export type GetOutfitHistoryQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get outfit history
+ */
+
+export function useGetOutfitHistory<
+  TData = Awaited<ReturnType<typeof getOutfitHistory>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getOutfitHistory>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetOutfitHistoryQueryOptions(options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

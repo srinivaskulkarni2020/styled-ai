@@ -14,3 +14,114 @@ import * as zod from "zod";
 export const HealthCheckResponse = zod.object({
   status: zod.string(),
 });
+
+/**
+ * @summary Start outfit generation
+ */
+export const StartOutfitBody = zod.object({
+  prompt: zod.string(),
+});
+
+export const StartOutfitResponse = zod.object({
+  jobId: zod.string(),
+  status: zod.string(),
+});
+
+/**
+ * @summary Poll outfit job status
+ */
+export const PollOutfitParams = zod.object({
+  jobId: zod.coerce.string(),
+});
+
+export const PollOutfitResponse = zod.object({
+  jobId: zod.string(),
+  status: zod.string(),
+  prompt: zod.string(),
+  outfits: zod.array(
+    zod.object({
+      outfitTitle: zod.string(),
+      styleDescription: zod.string(),
+      occasion: zod.string(),
+      targetProfile: zod.string(),
+      totalBudgetMin: zod.number(),
+      totalBudgetMax: zod.number(),
+      items: zod.array(
+        zod.object({
+          id: zod.string(),
+          category: zod.string(),
+          description: zod.string(),
+          color: zod.string(),
+          whyRecommended: zod.string(),
+          portalProducts: zod.array(
+            zod.object({
+              portal: zod.string(),
+              portalColor: zod.string(),
+              productName: zod.string(),
+              brand: zod.string(),
+              price: zod.number(),
+              originalPrice: zod.number(),
+              discountPercent: zod.number(),
+              rating: zod.number(),
+              reviewCount: zod.number(),
+              productUrl: zod.string(),
+              isBestBuy: zod.boolean(),
+              bestBuyReason: zod.string(),
+            }),
+          ),
+        }),
+      ),
+      outfitImage: zod.string().nullish(),
+    }),
+  ),
+  error: zod.string().nullish(),
+  createdAt: zod.string(),
+});
+
+/**
+ * @summary Get outfit history
+ */
+export const GetOutfitHistoryResponseItem = zod.object({
+  jobId: zod.string(),
+  status: zod.string(),
+  prompt: zod.string(),
+  outfits: zod.array(
+    zod.object({
+      outfitTitle: zod.string(),
+      styleDescription: zod.string(),
+      occasion: zod.string(),
+      targetProfile: zod.string(),
+      totalBudgetMin: zod.number(),
+      totalBudgetMax: zod.number(),
+      items: zod.array(
+        zod.object({
+          id: zod.string(),
+          category: zod.string(),
+          description: zod.string(),
+          color: zod.string(),
+          whyRecommended: zod.string(),
+          portalProducts: zod.array(
+            zod.object({
+              portal: zod.string(),
+              portalColor: zod.string(),
+              productName: zod.string(),
+              brand: zod.string(),
+              price: zod.number(),
+              originalPrice: zod.number(),
+              discountPercent: zod.number(),
+              rating: zod.number(),
+              reviewCount: zod.number(),
+              productUrl: zod.string(),
+              isBestBuy: zod.boolean(),
+              bestBuyReason: zod.string(),
+            }),
+          ),
+        }),
+      ),
+      outfitImage: zod.string().nullish(),
+    }),
+  ),
+  error: zod.string().nullish(),
+  createdAt: zod.string(),
+});
+export const GetOutfitHistoryResponse = zod.array(GetOutfitHistoryResponseItem);
