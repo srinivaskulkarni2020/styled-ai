@@ -250,33 +250,37 @@ export default function HomeScreen() {
                 style={styles.suggestBtn}
               >
                 <Feather name="zap" size={10} color={Colors.light.tint} />
-                <Text style={styles.suggestBtnText}>Use AI picks</Text>
+                <Text style={styles.suggestBtnText}>AI picks</Text>
               </Pressable>
             )}
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.portalRow}>
+          <View style={styles.portalGrid}>
             {ALL_PORTALS.map((portal) => {
               const active = selectedPortals.includes(portal.name);
               const suggested = suggestedPortals.includes(portal.name);
               return (
-                <Pressable key={portal.name} onPress={() => togglePortal(portal.name)}>
-                  <View style={[
-                    styles.portalChip,
-                    active && { backgroundColor: portal.color + "18", borderColor: portal.color },
-                  ]}>
-                    <View style={[styles.portalDot, { backgroundColor: active ? portal.color : Colors.light.border }]} />
-                    <Text style={[styles.portalChipText, active && { color: portal.color, fontFamily: "Inter_600SemiBold" }]}>
-                      {portal.name}
-                    </Text>
-                    {!active && suggested && (
-                      <View style={styles.suggestDot} />
-                    )}
-                    {active && <Feather name="check" size={11} color={portal.color} />}
-                  </View>
+                <Pressable
+                  key={portal.name}
+                  onPress={() => togglePortal(portal.name)}
+                  style={({ pressed }) => [
+                    styles.portalGridChip,
+                    active && { backgroundColor: portal.color + "15", borderColor: portal.color },
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <View style={[styles.portalGridDot, { backgroundColor: active ? portal.color : Colors.light.border }]} />
+                  <Text
+                    style={[styles.portalGridText, active && { color: portal.color, fontFamily: "Inter_600SemiBold" }]}
+                    numberOfLines={1}
+                  >
+                    {portal.name}
+                  </Text>
+                  {!active && suggested && <View style={styles.suggestDot} />}
+                  {active && <Feather name="check" size={11} color={portal.color} />}
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </View>
 
           <View style={styles.filterDivider} />
 
@@ -419,20 +423,20 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.light.background },
   bgContainer: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 0 },
-  bgImage: { position: "absolute", width: 130, height: 190, borderRadius: 16, overflow: "hidden" },
+  bgImage: { position: "absolute", width: 120, height: 170, borderRadius: 16, overflow: "hidden" },
   scroll: { flex: 1, zIndex: 1 },
-  scrollContent: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: Platform.OS === "web" ? 34 : 100 },
-  header: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 24, marginTop: 8 },
-  logo: { fontFamily: "Inter_700Bold", fontSize: 22, color: Colors.light.text, letterSpacing: -0.5 },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: Platform.OS === "web" ? 34 : 100 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16, marginTop: 4 },
+  logo: { fontFamily: "Inter_700Bold", fontSize: 21, color: Colors.light.text, letterSpacing: -0.5 },
   logoAccent: { color: Colors.light.tint },
-  logoSub: { fontFamily: "Inter_400Regular", fontSize: 11, color: Colors.light.textTertiary, letterSpacing: 1.5, textTransform: "uppercase" },
-  hero: { marginBottom: 20 },
-  eyebrow: { fontFamily: "Inter_600SemiBold", fontSize: 11, color: Colors.light.tint, letterSpacing: 2, textTransform: "uppercase", marginBottom: 8 },
-  heroHeading: { fontFamily: "Inter_700Bold", fontSize: 32, color: Colors.light.text, lineHeight: 38, letterSpacing: -0.8, marginBottom: 8 },
-  heroSub: { fontFamily: "Inter_400Regular", fontSize: 14, color: Colors.light.textSecondary, lineHeight: 20 },
+  logoSub: { fontFamily: "Inter_400Regular", fontSize: 10, color: Colors.light.textTertiary, letterSpacing: 1.2, textTransform: "uppercase" },
+  hero: { marginBottom: 16 },
+  eyebrow: { fontFamily: "Inter_600SemiBold", fontSize: 10, color: Colors.light.tint, letterSpacing: 2, textTransform: "uppercase", marginBottom: 6 },
+  heroHeading: { fontFamily: "Inter_700Bold", fontSize: Platform.OS === "web" ? 32 : 28, color: Colors.light.text, lineHeight: Platform.OS === "web" ? 38 : 34, letterSpacing: -0.8, marginBottom: 6 },
+  heroSub: { fontFamily: "Inter_400Regular", fontSize: 13, color: Colors.light.textSecondary, lineHeight: 19 },
   searchBox: { backgroundColor: Colors.light.background, borderRadius: 20, borderWidth: 1.5, borderColor: Colors.light.border, marginBottom: 16, shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 20, elevation: 4 },
   searchBoxFocused: { borderColor: Colors.light.tint, shadowOpacity: 0.12 },
-  searchInput: { fontFamily: "Inter_400Regular", fontSize: 15, color: Colors.light.text, padding: 20, minHeight: 100, textAlignVertical: "top", lineHeight: 22 },
+  searchInput: { fontFamily: "Inter_400Regular", fontSize: 15, color: Colors.light.text, padding: 16, minHeight: Platform.OS === "web" ? 100 : 86, textAlignVertical: "top", lineHeight: 22 },
   searchFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 14, paddingTop: 4, borderTopWidth: 1, borderTopColor: Colors.light.borderLight },
   charCount: { fontFamily: "Inter_400Regular", fontSize: 11, color: Colors.light.textTertiary },
   searchBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.light.tint, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 50 },
@@ -451,11 +455,11 @@ const styles = StyleSheet.create({
   filterDivider: { height: 1, backgroundColor: Colors.light.borderLight, marginVertical: 16 },
   filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 
-  // Portal chips
-  portalRow: { gap: 8, paddingRight: 4 },
-  portalChip: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.light.backgroundSecondary, borderWidth: 1.5, borderColor: Colors.light.border, borderRadius: 50, paddingHorizontal: 12, paddingVertical: 7 },
-  portalDot: { width: 8, height: 8, borderRadius: 4 },
-  portalChipText: { fontFamily: "Inter_400Regular", fontSize: 12, color: Colors.light.textSecondary },
+  // Portal grid
+  portalGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  portalGridChip: { flexDirection: "row", alignItems: "center", gap: 6, width: "47.5%", backgroundColor: Colors.light.backgroundSecondary, borderWidth: 1.5, borderColor: Colors.light.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  portalGridDot: { width: 9, height: 9, borderRadius: 5 },
+  portalGridText: { fontFamily: "Inter_400Regular", fontSize: 13, color: Colors.light.textSecondary, flex: 1 },
   suggestDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.light.tint },
 
   // Filter chips (rating, budget, count)
