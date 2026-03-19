@@ -375,82 +375,107 @@ describe("GET /api/outfit/:jobId/image/:idx", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// REGRESSION #1: Multi-outfit (outfitCount=2 must return exactly 2 outfits)
+// REGRESSION #1: Multi-outfit — outfitCount=N must return exactly N outfits
 //
 // Bug: The AI schema template only showed 1 outfit in the outfits[] array
-// example, so Claude always returned 1 even when 2 were requested.
+// example, so Claude always returned 1 even when N > 1 were requested.
 // Fix: Template now shows exactly outfitCount copies in the array.
+//
+// Tested for N = 1, 2, 3. All three jobs are started and polled concurrently
+// so the total wait is ~max(t_1, t_2, t_3) rather than their sum.
 // ─────────────────────────────────────────────────────────────────────────────
-describe("Regression #1 — outfitCount=2 returns exactly 2 outfits", () => {
-  let outfits: Record<string, unknown>[];
+describe("Regression #1 — outfitCount=N returns exactly N outfits", () => {
+  // Keyed by count → list of outfits returned
+  const results = new Map<number, Record<string, unknown>[]>();
 
   beforeAll(async () => {
-    const { body } = await apiPost("/api/outfit/start", {
-      prompt: "party outfit ideas for Indian woman in Mumbai",
-      portals: ["Myntra"],
-      outfitCount: 2,
-    });
-    const { jobId } = body as { jobId: string };
+    // Start all three jobs concurrently to minimize total wall-clock time
+    const counts = [1, 2, 3];
+    const jobs = await Promise.all(
+      counts.map(async (count) => {
+        const { body } = await apiPost("/api/outfit/start", {
+          prompt: "party outfit ideas for Indian woman in Mumbai",
+          portals: ["Myntra"],
+          outfitCount: count,
+        });
+        return { count, jobId: (body as { jobId: string }).jobId };
+      })
+    );
 
-    // Poll until done + productsReady
-    const t0 = Date.now();
-    let finalData: Record<string, unknown> = {};
-    while (Date.now() - t0 < 30000) {
-      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
-      finalData = pollBody as Record<string, unknown>;
-      if (finalData.status === "error") throw new Error(`Job errored: ${finalData.error}`);
-      if (finalData.status === "done" && finalData.productsReady === true) break;
-      await new Promise((r) => setTimeout(r, 2000));
+    // Poll all jobs concurrently until each reaches done + productsReady
+    await Promise.all(
+      jobs.map(async ({ count, jobId }) => {
+        const t0 = Date.now();
+        while (Date.now() - t0 < 35000) {
+          const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+          const d = pollBody as Record<string, unknown>;
+          if (d.status === "error") throw new Error(`Job (count=${count}) errored: ${d.error}`);
+          if (d.status === "done" && d.productsReady === true) {
+            results.set(count, (d.outfits as Record<string, unknown>[]) ?? []);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+        throw new Error(`Job (count=${count}) did not complete within 35s`);
+      })
+    );
+  }, 40000);
+
+  it.each([1, 2, 3])(
+    "outfitCount=%i → returns exactly that many outfits",
+    (count) => {
+      const outfits = results.get(count) ?? [];
+      expect(outfits.length).toBe(count);
     }
-    outfits = (finalData.outfits as Record<string, unknown>[]) ?? [];
-  }, 35000);
+  );
 
-  it("returns exactly 2 outfits in the outfits array", () => {
-    expect(outfits.length).toBe(2);
-  });
-
-  it("both outfits have the required top-level fields", () => {
-    for (const outfit of outfits) {
-      expect(typeof outfit.outfitTitle).toBe("string");
-      expect((outfit.outfitTitle as string).length).toBeGreaterThan(2);
-      expect(typeof outfit.styleDescription).toBe("string");
-      expect(typeof outfit.targetProfile).toBe("string");
-    }
-  });
-
-  it("both outfits have exactly 3 items each (top, bottom, footwear)", () => {
-    for (const outfit of outfits) {
-      const items = outfit.items as Record<string, unknown>[];
-      expect(items).toHaveLength(3);
-      const ids = items.map((i) => i.id as string).sort();
-      expect(ids).toEqual(["bottom", "footwear", "top"]);
-    }
-  });
-
-  it("the two outfits have distinct titles (meaningfully different)", () => {
-    expect(outfits[0].outfitTitle).not.toBe(outfits[1].outfitTitle);
-  });
-
-  it("both outfits have products loaded (productsReady covers all)", () => {
-    for (const outfit of outfits) {
-      const items = outfit.items as Record<string, unknown>[];
-      for (const item of items) {
-        const products = item.portalProducts as Record<string, unknown>[];
-        expect(products.length).toBeGreaterThan(0);
+  it.each([1, 2, 3])(
+    "outfitCount=%i → every outfit has required top-level fields",
+    (count) => {
+      const outfits = results.get(count) ?? [];
+      for (const outfit of outfits) {
+        expect(typeof outfit.outfitTitle).toBe("string");
+        expect((outfit.outfitTitle as string).length).toBeGreaterThan(2);
+        expect(typeof outfit.styleDescription).toBe("string");
+        expect(typeof outfit.targetProfile).toBe("string");
       }
     }
-  });
+  );
 
-  it("outfitCount=1 still returns exactly 1 outfit (not affected by multi-outfit fix)", async () => {
-    const { body } = await apiPost("/api/outfit/start", {
-      prompt: "casual office outfit for Indian woman",
-      portals: ["Myntra"],
-      outfitCount: 1,
-    });
-    const { jobId } = body as { jobId: string };
-    const { data } = await pollUntilDone(jobId, { maxWaitMs: 20000, pollEveryMs: 2000 });
-    expect((data.outfits as unknown[]).length).toBe(1);
-  });
+  it.each([1, 2, 3])(
+    "outfitCount=%i → every outfit has exactly 3 items (top, bottom, footwear)",
+    (count) => {
+      const outfits = results.get(count) ?? [];
+      for (const outfit of outfits) {
+        const items = outfit.items as Record<string, unknown>[];
+        expect(items).toHaveLength(3);
+        const ids = items.map((i) => i.id as string).sort();
+        expect(ids).toEqual(["bottom", "footwear", "top"]);
+      }
+    }
+  );
+
+  it.each([1, 2, 3])(
+    "outfitCount=%i → all outfits have products loaded",
+    (count) => {
+      const outfits = results.get(count) ?? [];
+      for (const outfit of outfits) {
+        const items = outfit.items as Record<string, unknown>[];
+        for (const item of items) {
+          expect((item.portalProducts as unknown[]).length).toBeGreaterThan(0);
+        }
+      }
+    }
+  );
+
+  it.each([2, 3])(
+    "outfitCount=%i → all outfit titles are distinct (meaningfully different suggestions)",
+    (count) => {
+      const outfits = results.get(count) ?? [];
+      const titles = outfits.map((o) => o.outfitTitle as string);
+      expect(new Set(titles).size).toBe(count);
+    }
+  );
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -460,80 +485,83 @@ describe("Regression #1 — outfitCount=2 returns exactly 2 outfits", () => {
 // collections (e.g. "white kurta" shows men's results on Myntra).
 // Fix: inferGenderKeyword() extracts gender from prompt; searchTerms are
 // required to start with "women"/"men"; server enforces it before building URL.
+//
+// All 4 prompts are submitted concurrently to minimise total wait time.
 // ─────────────────────────────────────────────────────────────────────────────
 describe("Regression #2 — gender-aware search URLs", () => {
-  async function getProductUrls(prompt: string): Promise<string[]> {
-    const { body } = await apiPost("/api/outfit/start", { prompt, portals: ["Myntra", "Amazon Fashion"] });
-    const { jobId } = body as { jobId: string };
+  const GENDER_CASES = [
+    { key: "woman",   prompt: "casual kurta outfit for young woman in Delhi",           expect: "women" },
+    { key: "man",     prompt: "casual shirt and jeans outfit for young man in Bangalore", expect: "men"   },
+    { key: "girl",    prompt: "college outfit for girl student in Mumbai",              expect: "women" },
+    { key: "neutral", prompt: "casual everyday outfit for college students",            expect: null    },
+    { key: "portal",  prompt: "party outfit for woman",                                expect: "women" },
+  ];
 
-    const t0 = Date.now();
-    let finalData: Record<string, unknown> = {};
-    while (Date.now() - t0 < 25000) {
-      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
-      finalData = pollBody as Record<string, unknown>;
-      if (finalData.status === "error") throw new Error(`Job errored: ${finalData.error}`);
-      if (finalData.status === "done" && finalData.productsReady === true) break;
-      await new Promise((r) => setTimeout(r, 2000));
-    }
+  // Collect URLs per key — populated in beforeAll
+  const urlsByKey = new Map<string, string[]>();
 
-    const outfits = (finalData.outfits as Record<string, unknown>[]) ?? [];
-    const urls: string[] = [];
-    for (const outfit of outfits) {
-      const items = outfit.items as Record<string, unknown>[];
-      for (const item of items) {
-        const products = item.portalProducts as Record<string, unknown>[];
-        for (const p of products) {
-          const url = p.productUrl as string;
-          if (url) urls.push(url);
+  beforeAll(async () => {
+    await Promise.all(
+      GENDER_CASES.map(async ({ key, prompt }) => {
+        const { body } = await apiPost("/api/outfit/start", { prompt, portals: ["Myntra", "Amazon Fashion"] });
+        const { jobId } = (body as { jobId: string });
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000) {
+          const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+          const d = pollBody as Record<string, unknown>;
+          if (d.status === "error") throw new Error(`Job (${key}) errored: ${d.error}`);
+          if (d.status === "done" && d.productsReady === true) {
+            const urls: string[] = [];
+            for (const outfit of (d.outfits as Record<string, unknown>[])) {
+              for (const item of (outfit.items as Record<string, unknown>[])) {
+                for (const p of (item.portalProducts as Record<string, unknown>[])) {
+                  const url = p.productUrl as string;
+                  if (url) urls.push(url);
+                }
+              }
+            }
+            urlsByKey.set(key, urls);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 2000));
         }
-      }
-    }
-    return urls;
-  }
-
-  it("women's prompt — all URLs contain 'women' gender keyword", async () => {
-    const urls = await getProductUrls("casual kurta outfit for young woman in Delhi");
-    expect(urls.length).toBeGreaterThan(0);
-    for (const url of urls) {
-      expect(url.toLowerCase()).toContain("women");
-    }
+        throw new Error(`Job (${key}) timed out`);
+      })
+    );
   }, 30000);
 
-  it("men's prompt — all URLs contain 'men' gender keyword", async () => {
-    const urls = await getProductUrls("casual shirt and jeans outfit for young man in Bangalore");
+  it("women's prompt — all URLs contain 'women' gender keyword", () => {
+    const urls = urlsByKey.get("woman") ?? [];
     expect(urls.length).toBeGreaterThan(0);
-    for (const url of urls) {
-      expect(url.toLowerCase()).toContain("men");
-    }
-  }, 30000);
+    for (const url of urls) expect(url.toLowerCase()).toContain("women");
+  });
 
-  it("girl's prompt — all URLs contain 'women' (girl maps to women for correct collection)", async () => {
-    const urls = await getProductUrls("college outfit for girl student in Mumbai");
+  it("men's prompt — all URLs contain 'men' gender keyword", () => {
+    const urls = urlsByKey.get("man") ?? [];
     expect(urls.length).toBeGreaterThan(0);
-    for (const url of urls) {
-      // "girl" → "women" gender keyword
-      expect(url.toLowerCase()).toContain("women");
-    }
-  }, 30000);
+    for (const url of urls) expect(url.toLowerCase()).toContain("men");
+  });
 
-  it("gender-neutral prompt — products still returned (no crash, no gender forced)", async () => {
-    const urls = await getProductUrls("casual everyday outfit for college students");
+  it("girl's prompt — URLs contain 'women' (girl maps to women collection)", () => {
+    const urls = urlsByKey.get("girl") ?? [];
     expect(urls.length).toBeGreaterThan(0);
-    // URLs should be valid HTTPS links
-    for (const url of urls) {
-      expect(url).toMatch(/^https:\/\//);
-    }
-  }, 30000);
+    for (const url of urls) expect(url.toLowerCase()).toContain("women");
+  });
 
-  it("each product URL is a valid HTTPS link to the correct portal", async () => {
-    const urls = await getProductUrls("party outfit for woman");
+  it("gender-neutral prompt — products returned without crash, URLs are valid HTTPS", () => {
+    const urls = urlsByKey.get("neutral") ?? [];
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) expect(url).toMatch(/^https:\/\//);
+  });
+
+  it("each product URL is a valid HTTPS link to a recognised Indian fashion portal", () => {
+    const urls = urlsByKey.get("portal") ?? [];
     expect(urls.length).toBeGreaterThan(0);
     for (const url of urls) {
       expect(url).toMatch(/^https:\/\//);
-      // Must be a recognised Indian fashion portal
       expect(url).toMatch(/myntra\.com|amazon\.in|ajio\.com|flipkart\.com|nykaafashion\.com|meesho\.com|hm\.com|zara\.com/);
     }
-  }, 30000);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

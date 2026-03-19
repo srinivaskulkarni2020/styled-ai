@@ -20,6 +20,39 @@ export interface OutfitOptions {
   outfitCount: number;
 }
 
+// ─── Personal attribute extraction ────────────────────────────────────────────
+// Parses height, complexion, and location from the raw user prompt so that
+// outfit recommendations and image generation can tailor advice accordingly.
+
+export interface PersonalAttributes {
+  height: string | null;       // e.g. "5.5 feet", "5'5\"", "163cm"
+  complexion: string | null;   // e.g. "fair", "wheatish", "dusky"
+  location: string | null;     // e.g. "Delhi", "Indian", "Goa"
+}
+
+export function parsePersonalAttributes(prompt: string): PersonalAttributes {
+  // Height: covers "5.5 feet", "5'5\"", "5ft", "163cm", "5 feet 5 inches", etc.
+  const heightMatch = prompt.match(
+    /\b\d+\.?\d*\s*(?:feet|foot|ft|inches|inch|cm)\b|\b\d+['′]\s*\d*["″]?\b/i
+  );
+
+  // Complexion / skin tone — capture just the descriptor word
+  const complexionMatch = prompt.match(
+    /\b(fair|light|wheatish|medium|dusky|dark|brown|olive)(?:\s+(?:complexion|skin|skin\s+tone))?\b/i
+  );
+
+  // Indian location — nationality keyword or major city name
+  const locationMatch = prompt.match(
+    /\b(Indian|Delhi|Mumbai|Bangalore|Bengaluru|Hyderabad|Chennai|Kolkata|Pune|Goa|Jaipur|Ahmedabad|Surat|Lucknow|Nagpur|Indore|Bhopal|Chandigarh|Kochi|Coimbatore|Visakhapatnam)\b/i
+  );
+
+  return {
+    height:     heightMatch     ? heightMatch[0].trim()         : null,
+    complexion: complexionMatch ? complexionMatch[1].toLowerCase() : null,
+    location:   locationMatch   ? locationMatch[0]               : null,
+  };
+}
+
 // Export for unit testing
 // Extract the FIRST complete JSON object by tracking brace depth.
 // This handles the case where Claude adds explanation text after the closing }.
@@ -82,10 +115,39 @@ function parseJSON(text: string): unknown {
 
 export async function generateOutfitStructures(
   prompt: string,
-  options: OutfitOptions
+  options: OutfitOptions,
+  _retry = 0
 ): Promise<Record<string, unknown>[]> {
   const { outfitCount, budgetMin, budgetMax } = options;
+
+  // Claude Haiku reliably produces at most 2 outfits per call.
+  // For count > 2, split into concurrent chunks of 2 so we always return exactly N.
+  // e.g. count=3 → concurrent calls for [2, 1] → merge → 3 outfits, ~same latency as 2.
+  if (outfitCount > 2 && _retry === 0) {
+    const chunkSizes: number[] = [];
+    let remaining = outfitCount;
+    while (remaining > 0) {
+      chunkSizes.push(Math.min(remaining, 2));
+      remaining -= 2;
+    }
+    const chunks = await Promise.all(
+      chunkSizes.map((size) => generateOutfitStructures(prompt, { ...options, outfitCount: size }))
+    );
+    return chunks.flat();
+  }
+
   const isMulti = outfitCount > 1;
+
+  const attrs = parsePersonalAttributes(prompt);
+  // Only mention attributes that were actually detected — avoids confusing Claude
+  const attrNotes = [
+    attrs.height     ? `height (${attrs.height}): choose silhouettes/cuts that flatter this height`     : "",
+    attrs.complexion ? `complexion (${attrs.complexion}): choose colors that complement this complexion` : "",
+    attrs.location   ? `location (${attrs.location}): recommend styles suited to this city/region`       : "",
+  ].filter(Boolean);
+  const personalRule = attrNotes.length > 0
+    ? `- Personal attributes: ${attrNotes.join("; ")}; reflect these in targetProfile`
+    : "";
 
   const itemsExample = [
     `{"id":"top","category":"Top","description":"specific top description","color":"color name","whyRecommended":"reason","portalProducts":[]}`,
@@ -93,7 +155,7 @@ export async function generateOutfitStructures(
     `{"id":"footwear","category":"Footwear","description":"specific footwear description","color":"color name","whyRecommended":"reason","portalProducts":[]}`,
   ].join(",");
 
-  const singleSchema = `{"outfitTitle":"Name of outfit","styleDescription":"One sentence style description","occasion":"Occasion type","targetProfile":"Who this is for","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"items":[${itemsExample}]}`;
+  const singleSchema = `{"outfitTitle":"Name of outfit","styleDescription":"One sentence style description","occasion":"Occasion type","targetProfile":"Who this is for (include height, complexion, location if provided)","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"items":[${itemsExample}]}`;
   // Show exactly outfitCount copies in the array so Claude understands N outfits are required
   const multiItems = Array.from({ length: outfitCount }, () => singleSchema).join(",");
   const schema = isMulti ? `{"outfits":[${multiItems}]}` : singleSchema;
@@ -112,6 +174,7 @@ STRICT RULES:
 - Keep each description under 10 words
 - All text must be plain ASCII (no special symbols)
 - Each outfit must be meaningfully different (different style, occasion, or colour palette)
+${personalRule}
 
 OUTPUT SCHEMA (copy this structure exactly, with ${isMulti ? outfitCount : "one"} outfit${isMulti ? "s" : ""}):
 ${schema}`,
@@ -128,7 +191,13 @@ ${schema}`,
 
   // Handle multi-outfit wrapper
   if (isMulti && "outfits" in data && Array.isArray(data.outfits)) {
-    return data.outfits as Record<string, unknown>[];
+    const outfits = data.outfits as Record<string, unknown>[];
+    // If Claude returned fewer outfits than requested, retry once
+    if (outfits.length < outfitCount && _retry < 1) {
+      console.warn(`[AI] Got ${outfits.length}/${outfitCount} outfits — retrying once`);
+      return generateOutfitStructures(prompt, options, 1);
+    }
+    return outfits;
   }
 
   // Ensure items is always an array with all 3 IDs
@@ -165,6 +234,16 @@ export async function generatePortalProducts(
     ? `- searchTerms MUST start with "${genderKeyword}" (e.g. "${genderKeyword} white cotton kurta") — this ensures the correct gender collection opens`
     : `- searchTerms should include gender if clear from context (e.g. "women casual kurti" or "men formal blazer")`;
 
+  const attrs = parsePersonalAttributes(prompt);
+  const attrParts = [
+    attrs.height     ? `height ${attrs.height}`              : "",
+    attrs.complexion ? `${attrs.complexion} complexion`      : "",
+    attrs.location   ? `location: ${attrs.location}`         : "",
+  ].filter(Boolean);
+  const personalRule = attrParts.length > 0
+    ? `- Customer attributes (${attrParts.join(", ")}): recommend cuts/fits suited to the height (e.g. A-line, straight-leg, midi), and colors/tones that complement the complexion`
+    : "";
+
   // Compact schema WITHOUT productUrl — server builds URL from searchTerms
   const pSchema = `{"portal":"PORTAL_NAME","portalColor":"HEX_COLOR","productName":"Short product name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":180,"searchTerms":"gender + style + product keywords (4-7 words)","isBestBuy":false,"bestBuyReason":""}`;
 
@@ -183,6 +262,7 @@ JSON RULES (critical — wrong format breaks everything):
 - portalColor for each: ${validPortals.map((p) => `${p}: "${PORTAL_URL_FORMATS[p].color}"`).join(", ")}
 - productName: plain text, max 6 words, no currency symbols
 ${genderInstruction}
+${personalRule}
 - searchTerms: 4-7 plain English words including gender, style, material, color (no URLs, no special chars)
 - price and originalPrice: integers only, no currency symbols
 - rating: one decimal float, reviewCount: integer
@@ -262,6 +342,18 @@ export function buildImagePrompt(outfit: Record<string, unknown>, userPrompt: st
     ? clothingParts.join("; ")
     : title;
 
+  // Extract physical attributes from the user prompt for an accurate image subject.
+  // "fair complexion, 5.5 feet tall" makes the generated image match the person.
+  const attrs = parsePersonalAttributes(userPrompt);
+  const physicalParts = [
+    attrs.complexion ? `${attrs.complexion} complexion` : "",
+    attrs.height     ? `${attrs.height} tall`           : "",
+  ].filter(Boolean);
+  // Combine with the sanitized AI-generated profile (e.g. "young Indian woman")
+  const subjectDesc = physicalParts.length > 0
+    ? `${targetProfile}, ${physicalParts.join(", ")}`
+    : targetProfile;
+
   // The original user prompt drives the setting:
   //   "Himachal Pradesh trip" → mountains/nature backdrop
   //   "Mumbai date night" → city lights / restaurant
@@ -270,7 +362,7 @@ export function buildImagePrompt(outfit: Record<string, unknown>, userPrompt: st
   //   "wedding guest" → festive hall / garden ceremony
   return [
     `Professional Indian fashion photograph.`,
-    `Subject: ${targetProfile}.`,
+    `Subject: ${subjectDesc}.`,
     `Wearing: ${clothingDesc}.`,
     desc ? `Style: ${desc}.` : "",
     occasion ? `Occasion: ${occasion}.` : "",

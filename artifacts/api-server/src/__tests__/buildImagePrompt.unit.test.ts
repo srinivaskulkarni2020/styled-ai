@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildImagePrompt } from "../lib/outfitAI.js";
+import { buildImagePrompt, parsePersonalAttributes } from "../lib/outfitAI.js";
 
 const SAMPLE_OUTFIT = {
   outfitTitle: "Mountain Adventure Look",
@@ -92,5 +92,137 @@ describe("buildImagePrompt — unit tests", () => {
   it("includes editorial photography keywords for image quality", () => {
     const prompt = buildImagePrompt(SAMPLE_OUTFIT, "any");
     expect(prompt.toLowerCase()).toMatch(/fashion|editorial|photograph/);
+  });
+
+  it("includes complexion in the subject when userPrompt mentions it", () => {
+    const prompt = buildImagePrompt(SAMPLE_OUTFIT, "casual outfit for fair complexion Indian girl in Delhi");
+    expect(prompt.toLowerCase()).toContain("fair complexion");
+  });
+
+  it("includes height in the subject when userPrompt mentions it", () => {
+    const prompt = buildImagePrompt(SAMPLE_OUTFIT, "outfit for 5.5 feet tall woman");
+    expect(prompt.toLowerCase()).toContain("5.5 feet tall");
+  });
+
+  it("includes both height and complexion when both are present", () => {
+    const prompt = buildImagePrompt(SAMPLE_OUTFIT, "teenage Indian girl, 5.5 feet, fair complexion in Mumbai");
+    expect(prompt.toLowerCase()).toContain("fair complexion");
+    expect(prompt.toLowerCase()).toContain("5.5 feet tall");
+  });
+
+  it("does not include physical descriptor when prompt has none", () => {
+    const prompt = buildImagePrompt(SAMPLE_OUTFIT, "casual outfit for woman");
+    // no "complexion" or "feet tall" in subject line (only in the context string)
+    const subjectMatch = prompt.match(/Subject: ([^.]+)/);
+    expect(subjectMatch).not.toBeNull();
+    const subject = subjectMatch![1].toLowerCase();
+    expect(subject).not.toContain("complexion");
+    expect(subject).not.toContain("feet tall");
+  });
+
+  it("different complexions produce different subjects", () => {
+    const fairPrompt  = buildImagePrompt(SAMPLE_OUTFIT, "outfit for fair complexion woman");
+    const duskyPrompt = buildImagePrompt(SAMPLE_OUTFIT, "outfit for dusky complexion woman");
+    expect(fairPrompt.toLowerCase()).toContain("fair complexion");
+    expect(duskyPrompt.toLowerCase()).toContain("dusky complexion");
+    expect(fairPrompt).not.toBe(duskyPrompt);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// parsePersonalAttributes — unit tests
+// Verifies that height, complexion, and location are correctly extracted
+// from a wide variety of user prompt formats.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("parsePersonalAttributes — unit tests", () => {
+  it("extracts feet-based height from '5.5 feet'", () => {
+    const { height } = parsePersonalAttributes("casual outfit for 5.5 feet tall woman");
+    expect(height).not.toBeNull();
+    expect(height!.toLowerCase()).toContain("feet");
+  });
+
+  it("extracts cm-based height from '163cm'", () => {
+    const { height } = parsePersonalAttributes("outfit for woman 163cm");
+    expect(height).not.toBeNull();
+    expect(height!.toLowerCase()).toContain("cm");
+  });
+
+  it("extracts feet-and-inches format '5'5\"'", () => {
+    const { height } = parsePersonalAttributes("I am 5'5\" and need a party outfit");
+    expect(height).not.toBeNull();
+  });
+
+  it("returns null height when no height is mentioned", () => {
+    const { height } = parsePersonalAttributes("casual outfit for woman in Delhi");
+    expect(height).toBeNull();
+  });
+
+  it("extracts 'fair' complexion", () => {
+    const { complexion } = parsePersonalAttributes("outfit for fair complexion Indian girl");
+    expect(complexion).toBe("fair");
+  });
+
+  it("extracts 'wheatish' complexion", () => {
+    const { complexion } = parsePersonalAttributes("saree look for wheatish skin tone woman");
+    expect(complexion).toBe("wheatish");
+  });
+
+  it("extracts 'dusky' complexion", () => {
+    const { complexion } = parsePersonalAttributes("best colors for dusky complexion girl in Mumbai");
+    expect(complexion).toBe("dusky");
+  });
+
+  it("extracts complexion without the word 'complexion' after it", () => {
+    const { complexion } = parsePersonalAttributes("outfits for fair Indian woman");
+    expect(complexion).toBe("fair");
+  });
+
+  it("returns null complexion when none mentioned", () => {
+    const { complexion } = parsePersonalAttributes("casual outfit for woman");
+    expect(complexion).toBeNull();
+  });
+
+  it("extracts 'Delhi' as location", () => {
+    const { location } = parsePersonalAttributes("party outfit for girl in Delhi");
+    expect(location?.toLowerCase()).toBe("delhi");
+  });
+
+  it("extracts 'Indian' as location", () => {
+    const { location } = parsePersonalAttributes("traditional Indian woman outfit");
+    expect(location?.toLowerCase()).toBe("indian");
+  });
+
+  it("extracts 'Goa' as location", () => {
+    const { location } = parsePersonalAttributes("beach outfit for Goa vacation");
+    expect(location?.toLowerCase()).toBe("goa");
+  });
+
+  it("returns null location when no Indian city or 'Indian' keyword", () => {
+    const { location } = parsePersonalAttributes("casual party outfit for woman");
+    expect(location).toBeNull();
+  });
+
+  it("extracts all three attributes simultaneously", () => {
+    const attrs = parsePersonalAttributes("teenage Indian girl, 5.5 feet, fair complexion in Mumbai");
+    expect(attrs.height).not.toBeNull();
+    expect(attrs.complexion).toBe("fair");
+    expect(attrs.location).not.toBeNull();
+  });
+
+  it("returns all nulls for a prompt with no personal attributes", () => {
+    const attrs = parsePersonalAttributes("suggest a casual outfit");
+    expect(attrs.height).toBeNull();
+    expect(attrs.complexion).toBeNull();
+    expect(attrs.location).toBeNull();
+  });
+
+  it("is case-insensitive for complexion keywords", () => {
+    const { complexion } = parsePersonalAttributes("outfit for FAIR COMPLEXION woman");
+    expect(complexion).toBe("fair");
+  });
+
+  it("is case-insensitive for location names", () => {
+    const { location } = parsePersonalAttributes("outfit for woman in DELHI");
+    expect(location?.toLowerCase()).toBe("delhi");
   });
 });
