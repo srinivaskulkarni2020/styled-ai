@@ -67,7 +67,42 @@ function buildSystemPrompt(options: OutfitOptions, multi: boolean): string {
 }`;
 
   const multiStructure = `{
-  "outfits": [ /* array of ${outfitCount} outfit objects, each following the same structure */ ]
+  "outfits": [
+    {
+      "outfitTitle": "Catchy outfit name",
+      "styleDescription": "2-3 sentence style description",
+      "occasion": "Best occasion",
+      "targetProfile": "Who this is for",
+      "totalBudgetMin": ${budgetMin || 2000},
+      "totalBudgetMax": ${budgetMax || 8000},
+      "imagePrompt": "Detailed fashion photography prompt",
+      "items": [
+        {
+          "id": "top",
+          "category": "Category name",
+          "description": "Specific item description",
+          "color": "Color/pattern",
+          "whyRecommended": "Why it works",
+          "portalProducts": [
+            {
+              "portal": "PORTAL_NAME",
+              "portalColor": "PORTAL_COLOR",
+              "productName": "Brand + product with color and material",
+              "brand": "Brand name",
+              "price": 999,
+              "originalPrice": 1699,
+              "discountPercent": 41,
+              "rating": 4.3,
+              "reviewCount": 234,
+              "productUrl": "CONSTRUCTED_URL",
+              "isBestBuy": false,
+              "bestBuyReason": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
 }`;
 
   return `You are an expert Indian fashion stylist AI. Generate ${multi ? `exactly ${outfitCount} distinct` : "a"} personalized outfit recommendation${multi ? "s" : ""}.

@@ -657,9 +657,16 @@ export default function ResultsScreen() {
 
           {/* Items */}
           <Text style={resultStyles.sectionLabel}>Your Closet</Text>
-          {currentOutfit.items.map((item, i) => (
-            <OutfitItemCard key={i} item={item} />
-          ))}
+          {(currentOutfit.items ?? []).length === 0 ? (
+            <View style={resultStyles.emptyItems}>
+              <ActivityIndicator size="small" color={Colors.light.tint} />
+              <Text style={resultStyles.emptyItemsText}>Loading outfit details...</Text>
+            </View>
+          ) : (
+            (currentOutfit.items ?? []).map((item, i) => (
+              <OutfitItemCard key={i} item={item} />
+            ))
+          )}
         </ScrollView>
       ) : null}
     </View>
@@ -833,6 +840,17 @@ const resultStyles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     fontSize: 12,
     color: Colors.light.textTertiary,
+  },
+  emptyItems: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    paddingVertical: 40,
+  },
+  emptyItemsText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 14,
+    color: Colors.light.textSecondary,
   },
   retryBtnText: {
     fontFamily: "Inter_600SemiBold",
