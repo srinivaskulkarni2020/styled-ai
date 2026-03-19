@@ -224,6 +224,9 @@ export default function HomeScreen() {
           <View style={styles.filterHeader}>
             <Icon name="shopping-bag" size={13} color={Colors.light.tint} />
             <Text style={styles.filterLabel}>SHOP FROM</Text>
+            <View style={styles.portalCountBadge}>
+              <Text style={styles.portalCountText}>{selectedPortals.length} selected</Text>
+            </View>
             {suggestedPortals.length > 0 && (
               <Pressable
                 onPress={() => { setSelectedPortals(suggestedPortals); Haptics.selectionAsync(); }}
@@ -244,13 +247,20 @@ export default function HomeScreen() {
                   onPress={() => togglePortal(portal.name)}
                   style={({ pressed }) => [
                     styles.portalGridChip,
-                    active && { backgroundColor: portal.color + "15", borderColor: portal.color },
-                    pressed && { opacity: 0.75 },
+                    active
+                      ? { backgroundColor: portal.color + "18", borderColor: portal.color, borderWidth: 1.5 }
+                      : styles.portalGridChipInactive,
+                    pressed && { opacity: 0.7 },
                   ]}
                 >
                   <View style={[styles.portalGridDot, { backgroundColor: active ? portal.color : Colors.light.border }]} />
                   <Text
-                    style={[styles.portalGridText, active && { color: portal.color, fontFamily: "Inter_600SemiBold" }]}
+                    style={[
+                      styles.portalGridText,
+                      active
+                        ? { color: portal.color, fontFamily: "Inter_600SemiBold" }
+                        : styles.portalGridTextInactive,
+                    ]}
                     numberOfLines={1}
                   >
                     {portal.name}
@@ -435,10 +445,14 @@ const styles = StyleSheet.create({
 
   // Portal grid
   portalGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  portalGridChip: { flexDirection: "row", alignItems: "center", gap: 6, width: "47.5%", backgroundColor: Colors.light.backgroundSecondary, borderWidth: 1.5, borderColor: Colors.light.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  portalGridChip: { flexDirection: "row", alignItems: "center", gap: 6, width: "47.5%", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  portalGridChipInactive: { backgroundColor: Colors.light.backgroundSecondary, borderWidth: 1, borderColor: Colors.light.borderLight, opacity: 0.55 },
   portalGridDot: { width: 9, height: 9, borderRadius: 5 },
   portalGridText: { fontFamily: "Inter_400Regular", fontSize: 13, color: Colors.light.textSecondary, flex: 1 },
+  portalGridTextInactive: { fontFamily: "Inter_400Regular", fontSize: 13, color: Colors.light.textTertiary, flex: 1 },
   suggestDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.light.tint },
+  portalCountBadge: { backgroundColor: Colors.light.tint + "15", borderRadius: 20, paddingHorizontal: 8, paddingVertical: 2, marginLeft: 4 },
+  portalCountText: { fontFamily: "Inter_600SemiBold", fontSize: 10, color: Colors.light.tint },
 
   // Filter chips (rating, budget, count)
   filterChip: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.light.backgroundSecondary, borderWidth: 1.5, borderColor: Colors.light.border, borderRadius: 50, paddingHorizontal: 14, paddingVertical: 7 },
