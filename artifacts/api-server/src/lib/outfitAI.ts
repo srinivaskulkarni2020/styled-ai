@@ -1,110 +1,96 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 import { generateImageBuffer } from "@workspace/integrations-openai-ai-server/image";
 
-const OUTFIT_SYSTEM_PROMPT = `You are an expert Indian fashion stylist AI. Given a user's request, generate a detailed, personalized outfit recommendation.
+const PORTAL_URL_FORMATS: Record<string, { color: string; urlTemplate: string }> = {
+  "Myntra":         { color: "#FF3F6C", urlTemplate: "https://www.myntra.com/search?rawQuery={query}" },
+  "Amazon Fashion": { color: "#FF9900", urlTemplate: "https://www.amazon.in/s?k={query}&i=fashion" },
+  "Ajio":           { color: "#C00D0D", urlTemplate: "https://www.ajio.com/search/?text={query}" },
+  "Flipkart":       { color: "#2874F0", urlTemplate: "https://www.flipkart.com/search?q={query}&sid=clo" },
+  "Nykaa Fashion":  { color: "#FC2779", urlTemplate: "https://www.nykaafashion.com/search?searchValue={query}" },
+  "Meesho":         { color: "#9747FF", urlTemplate: "https://www.meesho.com/search?q={query}" },
+  "H&M":            { color: "#E50010", urlTemplate: "https://www2.hm.com/en_in/search-results.html?q={query}" },
+  "Zara":           { color: "#1D1D1B", urlTemplate: "https://www.zara.com/in/en/search?searchTerm={query}" },
+};
 
-CRITICAL: You MUST return ONLY valid JSON. No markdown, no code blocks, no explanation. Just the raw JSON object.
+export interface OutfitOptions {
+  portals: string[];
+  minRating: number;
+  budgetMin: number;
+  budgetMax: number;
+  outfitCount: number;
+}
 
-Return exactly this structure:
-{
+function buildSystemPrompt(options: OutfitOptions, multi: boolean): string {
+  const { portals, minRating, budgetMin, budgetMax, outfitCount } = options;
+
+  const portalLines = portals
+    .filter((p) => PORTAL_URL_FORMATS[p])
+    .map((p) => {
+      const info = PORTAL_URL_FORMATS[p];
+      return `  - "${p}" | portalColor: "${info.color}" | URL format: ${info.urlTemplate.replace("{query}", "SEARCH_TERMS_HERE")}`;
+    })
+    .join("\n");
+
+  const singleStructure = `{
   "outfitTitle": "Catchy outfit name",
   "styleDescription": "2-3 sentence style description",
-  "occasion": "Best occasion for this outfit",
+  "occasion": "Best occasion",
   "targetProfile": "Who this is for",
-  "totalBudgetMin": 2500,
-  "totalBudgetMax": 8000,
-  "imagePrompt": "Detailed fashion photography prompt for this outfit: describe garments, colors, styling, model pose, background. E.g. 'A young Indian woman wearing a flowy floral kurta in soft pink with white palazzo pants and tan kolhapuri sandals, styled for a daytime festival, natural light, warm tones'",
+  "totalBudgetMin": ${budgetMin || 2000},
+  "totalBudgetMax": ${budgetMax || 8000},
+  "imagePrompt": "Detailed fashion photography prompt: garments, colors, styling, model, background",
   "items": [
     {
       "id": "top",
       "category": "Category name",
       "description": "Specific item description",
       "color": "Color/pattern",
-      "whyRecommended": "Why it works for this request",
+      "whyRecommended": "Why it works",
       "portalProducts": [
         {
-          "portal": "Myntra",
-          "portalColor": "#FF3F6C",
-          "productName": "Brand + specific product name with color and material",
+          "portal": "PORTAL_NAME",
+          "portalColor": "PORTAL_COLOR",
+          "productName": "Brand + product name with color and material",
           "brand": "Brand name",
           "price": 999,
           "originalPrice": 1699,
           "discountPercent": 41,
           "rating": 4.3,
           "reviewCount": 234,
-          "productUrl": "https://www.myntra.com/search?rawQuery=blue+cotton+shirt+men",
+          "productUrl": "CONSTRUCTED_URL",
           "isBestBuy": false,
           "bestBuyReason": ""
-        },
-        {
-          "portal": "Amazon Fashion",
-          "portalColor": "#FF9900",
-          "productName": "Brand + specific product name with color and material",
-          "brand": "Brand name",
-          "price": 899,
-          "originalPrice": 1499,
-          "discountPercent": 40,
-          "rating": 4.4,
-          "reviewCount": 445,
-          "productUrl": "https://www.amazon.in/s?k=blue+cotton+shirt+men&i=fashion",
-          "isBestBuy": true,
-          "bestBuyReason": "Best value: lowest price with 4.4-star rating from 445 buyers"
         }
       ]
     }
   ]
-}
+}`;
+
+  const multiStructure = `{
+  "outfits": [ /* array of ${outfitCount} outfit objects, each following the same structure */ ]
+}`;
+
+  return `You are an expert Indian fashion stylist AI. Generate ${multi ? `exactly ${outfitCount} distinct` : "a"} personalized outfit recommendation${multi ? "s" : ""}.
+
+CRITICAL: Return ONLY valid JSON. No markdown, no code blocks, no explanation. Just raw JSON.
+
+${multi ? `Return this structure:\n${multiStructure}` : `Return this structure:\n${singleStructure}`}
+
+PORTALS TO USE (generate one portalProduct entry per portal per item):
+${portalLines}
 
 CRITICAL URL RULES:
-- Myntra URLs MUST use this exact format: https://www.myntra.com/search?rawQuery=descriptive+search+terms (use real search terms like "women blue floral kurta" or "men slim fit chinos beige")
-- Amazon URLs MUST use this exact format: https://www.amazon.in/s?k=descriptive+search+terms&i=fashion (same approach)
-- DO NOT add extra query params like sort=, f=, rh= — they break the search
-- Use specific, natural search terms that will actually find the product (color + material + type + gender)
+- Replace SEARCH_TERMS_HERE with URL-encoded natural search terms specific to the product (e.g. "women+floral+kurta+cotton")
+- Use only the URL formats shown above — no extra query params
+- Match the portalColor exactly as shown
 
-Include 3-5 outfit items (top, bottom, footwear, accessories, etc as appropriate). Each item must have exactly 2 portal products (Myntra and Amazon Fashion). Only recommend products with 4+ star ratings. Budget should reflect Indian market prices in INR.`;
+FILTERS TO APPLY:
+- Only recommend products with rating ≥ ${minRating} stars
+- Total outfit budget: ₹${budgetMin || 1000} – ₹${budgetMax || 50000}
+- Prices must reflect real Indian market prices in INR
+- Each item must have exactly ${portals.length} portalProduct entr${portals.length === 1 ? "y" : "ies"} (one per portal above)
 
-const MULTI_OUTFIT_SYSTEM_PROMPT = `You are an expert Indian fashion stylist AI. Generate MULTIPLE distinct outfit recommendations.
-
-CRITICAL: You MUST return ONLY valid JSON. No markdown, no code blocks, no explanation. Just the raw JSON object.
-
-Return exactly this structure:
-{
-  "outfits": [
-    {
-      "outfitTitle": "Catchy outfit name",
-      "styleDescription": "2-3 sentence style description",
-      "occasion": "Best occasion",
-      "targetProfile": "Who this is for",
-      "totalBudgetMin": 2500,
-      "totalBudgetMax": 8000,
-      "imagePrompt": "Detailed fashion photography prompt for this outfit",
-      "items": [...]
-    }
-  ]
-}
-
-Each outfit must follow the same item structure with portalProducts array containing Myntra and Amazon Fashion entries.
-CRITICAL URL RULES:
-- Myntra URLs MUST use: https://www.myntra.com/search?rawQuery=descriptive+search+terms
-- Amazon URLs MUST use: https://www.amazon.in/s?k=descriptive+search+terms&i=fashion
-- Use specific, natural search terms (color + material + type + gender). No extra query params.`;
-
-function detectOutfitCount(prompt: string): number {
-  const p = prompt.toLowerCase();
-  const patterns = [
-    /(\d+)\s+outfits?/,
-    /(\d+)\s+looks?/,
-    /(\d+)\s+options?/,
-    /(\d+)\s+combinations?/,
-  ];
-  for (const pattern of patterns) {
-    const m = p.match(pattern);
-    if (m) return Math.min(parseInt(m[1]), 3);
-  }
-  if (["two outfit", "two look", "2 outfit", "2 look", "both outfit", "couple of outfit",
-       "two option", "2 option"].some(k => p.includes(k))) return 2;
-  if (["three outfit", "3 outfit", "three look", "3 look"].some(k => p.includes(k))) return 3;
-  return 1;
+Include 3–5 outfit items (top, bottom, footwear, accessories as appropriate).`;
 }
 
 function parseJSON(text: string): unknown {
@@ -132,13 +118,16 @@ async function generateOutfitImage(imagePrompt: string): Promise<string | null> 
   }
 }
 
-export async function generateOutfits(prompt: string): Promise<unknown[]> {
-  const count = detectOutfitCount(prompt);
-  const isMulti = count > 1;
+export async function generateOutfits(
+  prompt: string,
+  options: OutfitOptions
+): Promise<unknown[]> {
+  const { outfitCount } = options;
+  const isMulti = outfitCount > 1;
 
-  const systemMsg = isMulti ? MULTI_OUTFIT_SYSTEM_PROMPT : OUTFIT_SYSTEM_PROMPT;
+  const systemMsg = buildSystemPrompt(options, isMulti);
   const userText = isMulti
-    ? `Generate exactly ${count} different complete outfits for: ${prompt}`
+    ? `Generate exactly ${outfitCount} distinct complete outfits for: ${prompt}`
     : `Create a complete outfit for: ${prompt}`;
 
   const message = await anthropic.messages.create({

@@ -2,17 +2,20 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { outfitJobsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { generateOutfits } from "../lib/outfitAI.js";
+import { generateOutfits, type OutfitOptions } from "../lib/outfitAI.js";
 
 const router: IRouter = Router();
+
+const DEFAULT_PORTALS = ["Myntra", "Amazon Fashion"];
+const ALL_VALID_PORTALS = ["Myntra", "Amazon Fashion", "Ajio", "Flipkart", "Nykaa Fashion", "Meesho", "H&M", "Zara"];
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
 }
 
-async function runJob(jobId: string, prompt: string): Promise<void> {
+async function runJob(jobId: string, prompt: string, options: OutfitOptions): Promise<void> {
   try {
-    const outfits = await generateOutfits(prompt);
+    const outfits = await generateOutfits(prompt, options);
     await db
       .update(outfitJobsTable)
       .set({ status: "done", outfits: outfits as unknown[] })
@@ -28,11 +31,38 @@ async function runJob(jobId: string, prompt: string): Promise<void> {
 }
 
 router.post("/outfit/start", async (req, res) => {
-  const { prompt } = req.body as { prompt?: string };
+  const {
+    prompt,
+    portals,
+    minRating,
+    budgetMin,
+    budgetMax,
+    outfitCount,
+  } = req.body as {
+    prompt?: string;
+    portals?: string[];
+    minRating?: number;
+    budgetMin?: number;
+    budgetMax?: number;
+    outfitCount?: number;
+  };
+
   if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
     res.status(400).json({ error: "prompt is required" });
     return;
   }
+
+  const validPortals = Array.isArray(portals)
+    ? portals.filter((p) => ALL_VALID_PORTALS.includes(p))
+    : DEFAULT_PORTALS;
+
+  const options: OutfitOptions = {
+    portals: validPortals.length > 0 ? validPortals : DEFAULT_PORTALS,
+    minRating: typeof minRating === "number" ? Math.max(1, Math.min(5, minRating)) : 4,
+    budgetMin: typeof budgetMin === "number" ? budgetMin : 1000,
+    budgetMax: typeof budgetMax === "number" ? budgetMax : 10000,
+    outfitCount: typeof outfitCount === "number" ? Math.max(1, Math.min(2, outfitCount)) : 1,
+  };
 
   const jobId = generateId();
   await db.insert(outfitJobsTable).values({
@@ -43,7 +73,7 @@ router.post("/outfit/start", async (req, res) => {
     error: null,
   });
 
-  runJob(jobId, prompt.trim()).catch(console.error);
+  runJob(jobId, prompt.trim(), options).catch(console.error);
 
   res.json({ jobId, status: "analyzing" });
 });
