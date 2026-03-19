@@ -1,11 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { Image } from "expo-image";
 import { router } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Animated,
   Keyboard,
   Modal,
   Platform,
@@ -27,11 +25,6 @@ const EXAMPLE_PROMPTS = [
   "Festive Diwali outfit for 30-year-old woman, traditional with a modern twist",
   "Street style winter fit for 20-year-old, Delhi cold weather",
   "Budget resort wear for honeymoon in Maldives, couple under ₹5000 each",
-];
-
-const BG_IMAGES = [
-  { uri: "https://images.unsplash.com/photo-1652796374179-224cba07d78e?w=400&q=80&fit=crop", top: -20, left: -30, rotate: "-8deg" },
-  { uri: "https://images.unsplash.com/photo-1763823183722-bba1c4f14c4f?w=400&q=80&fit=crop", top: 60, right: -30, rotate: "6deg" },
 ];
 
 const ALL_PORTALS = [
@@ -79,7 +72,6 @@ export default function HomeScreen() {
   const [focused, setFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const bgOpacity = useRef(new Animated.Value(1)).current;
   const inputRef = useRef<TextInput>(null);
 
   const [selectedPortals, setSelectedPortals] = useState<string[]>(["Myntra", "Amazon Fashion"]);
@@ -110,15 +102,8 @@ export default function HomeScreen() {
     setOutfitCount(n);
   };
 
-  const handleFocus = () => {
-    setFocused(true);
-    Animated.timing(bgOpacity, { toValue: 0.15, duration: 400, useNativeDriver: true }).start();
-  };
-
-  const handleBlur = () => {
-    setFocused(false);
-    Animated.timing(bgOpacity, { toValue: 1, duration: 400, useNativeDriver: true }).start();
-  };
+  const handleFocus = () => setFocused(true);
+  const handleBlur = () => setFocused(false);
 
   const handleSubmit = async () => {
     if (!prompt.trim() || submitting) return;
@@ -160,18 +145,6 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: isWeb ? 67 : insets.top }]}>
-      {!isWeb && (
-        <Animated.View style={[styles.bgContainer, { opacity: bgOpacity }]}>
-          {BG_IMAGES.map((img, i) => (
-            <View
-              key={i}
-              style={[styles.bgImage, { top: img.top, left: img.left, right: img.right, transform: [{ rotate: img.rotate }] }]}
-            >
-              <Image source={{ uri: img.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" />
-            </View>
-          ))}
-        </Animated.View>
-      )}
 
       <ScrollView
         style={styles.scroll}
@@ -422,9 +395,7 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.light.background },
-  bgContainer: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 0 },
-  bgImage: { position: "absolute", width: 120, height: 170, borderRadius: 16, overflow: "hidden" },
-  scroll: { flex: 1, zIndex: 1 },
+  scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: Platform.OS === "web" ? 34 : 100 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16, marginTop: 4 },
   logo: { fontFamily: "Inter_700Bold", fontSize: 21, color: Colors.light.text, letterSpacing: -0.5 },
