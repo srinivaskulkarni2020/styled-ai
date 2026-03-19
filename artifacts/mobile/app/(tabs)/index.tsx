@@ -4,6 +4,7 @@ import { Image } from "expo-image";
 import { router } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Animated,
   Keyboard,
   Platform,
@@ -17,6 +18,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import Colors from "@/constants/colors";
+import { getApiUrl } from "@/utils/api";
 
 const EXAMPLE_PROMPTS = [
   "GenZ casual outfit for 22-year-old woman, Goa beach trip",
@@ -45,6 +47,8 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [prompt, setPrompt] = useState("");
   const [focused, setFocused] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const bgOpacity = useRef(new Animated.Value(1)).current;
   const inputRef = useRef<TextInput>(null);
 
@@ -67,24 +71,29 @@ export default function HomeScreen() {
   };
 
   const handleSubmit = async () => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || submitting) return;
     Keyboard.dismiss();
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-    const response = await fetch(
-      `${process.env.EXPO_PUBLIC_DOMAIN ?? ""}/api/outfit/start`,
-      {
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const response = await fetch(getApiUrl("/api/outfit/start"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: prompt.trim() }),
-      }
-    );
-    const data = (await response.json()) as { jobId: string };
-
-    router.push({
-      pathname: "/results",
-      params: { jobId: data.jobId, prompt: prompt.trim() },
-    });
+      });
+      if (!response.ok) throw new Error(`Server error: ${response.status}`);
+      const data = (await response.json()) as { jobId: string };
+      router.push({
+        pathname: "/results",
+        params: { jobId: data.jobId, prompt: prompt.trim() },
+      });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Failed to connect. Please try again.");
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleExamplePress = (example: string) => {
@@ -168,19 +177,31 @@ export default function HomeScreen() {
             </Text>
             <Pressable
               onPress={handleSubmit}
-              disabled={!prompt.trim()}
+              disabled={!prompt.trim() || submitting}
               style={({ pressed }) => [
                 styles.searchBtn,
-                !prompt.trim() && styles.searchBtnDisabled,
+                (!prompt.trim() || submitting) && styles.searchBtnDisabled,
                 pressed && styles.searchBtnPressed,
               ]}
             >
-              <Feather name="zap" size={14} color="#fff" />
-              <Text style={styles.searchBtnText}>Find My Outfit</Text>
-              <Feather name="arrow-right" size={14} color="#fff" />
+              {submitting ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Feather name="zap" size={14} color="#fff" />
+              )}
+              <Text style={styles.searchBtnText}>
+                {submitting ? "Finding..." : "Find My Outfit"}
+              </Text>
+              {!submitting && <Feather name="arrow-right" size={14} color="#fff" />}
             </Pressable>
           </View>
         </View>
+        {submitError ? (
+          <View style={styles.errorBox}>
+            <Feather name="alert-circle" size={14} color={Colors.light.error} />
+            <Text style={styles.errorText}>{submitError}</Text>
+          </View>
+        ) : null}
 
         {/* Example prompts */}
         <View style={styles.examples}>
@@ -373,5 +394,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.light.textTertiary,
     textAlign: "center",
+  },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  errorText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.light.error,
+    flex: 1,
   },
 });

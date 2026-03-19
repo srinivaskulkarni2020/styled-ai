@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
 
 import Colors from "@/constants/colors";
+import { getApiUrl } from "@/utils/api";
 
 type Outfit = {
   outfitTitle: string;
@@ -33,9 +34,7 @@ type OutfitJob = {
 };
 
 async function fetchHistory(): Promise<OutfitJob[]> {
-  const res = await fetch(
-    `${process.env.EXPO_PUBLIC_DOMAIN ?? ""}/api/outfit/history`
-  );
+  const res = await fetch(getApiUrl("/api/outfit/history"));
   if (!res.ok) throw new Error("Failed to fetch history");
   return res.json() as Promise<OutfitJob[]>;
 }

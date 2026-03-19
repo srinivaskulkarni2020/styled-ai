@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import Colors from "@/constants/colors";
+import { getApiUrl } from "@/utils/api";
 
 type PortalProduct = {
   portal: string;
@@ -466,9 +467,7 @@ export default function ResultsScreen() {
 
     const poll = async () => {
       try {
-        const res = await fetch(
-          `${process.env.EXPO_PUBLIC_DOMAIN ?? ""}/api/outfit/poll/${jobId}`
-        );
+        const res = await fetch(getApiUrl(`/api/outfit/poll/${jobId}`));
         const data = (await res.json()) as JobData;
         setJob(data);
         if (data.status === "done" || data.status === "error") {
