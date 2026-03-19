@@ -185,23 +185,30 @@ export default function HomeScreen() {
           />
           <View style={styles.searchFooter}>
             <Text style={styles.charCount}>
-              {prompt.length > 0 ? `${prompt.length} chars` : "Press Enter or tap to search"}
+              {prompt.length > 0 ? `${prompt.length} / 300` : "Tap to describe your look"}
             </Text>
-            <Pressable
-              onPress={handleSubmit}
-              disabled={!prompt.trim() || submitting}
-              style={({ pressed }) => [
-                styles.searchBtn,
-                (!prompt.trim() || submitting) && styles.searchBtnDisabled,
-                pressed && styles.searchBtnPressed,
-              ]}
-            >
-              {submitting ? <ActivityIndicator size="small" color="#fff" /> : <Icon name="zap" size={14} color="#fff" />}
-              <Text style={styles.searchBtnText}>{submitting ? "Finding..." : "Find My Outfit"}</Text>
-              {!submitting && <Icon name="arrow-right" size={14} color="#fff" />}
-            </Pressable>
           </View>
         </View>
+
+        <Pressable
+          onPress={handleSubmit}
+          disabled={!prompt.trim() || submitting}
+          style={({ pressed }) => [
+            styles.searchBtn,
+            (!prompt.trim() || submitting) && styles.searchBtnDisabled,
+            pressed && styles.searchBtnPressed,
+          ]}
+        >
+          {submitting ? (
+            <ActivityIndicator size="small" color="#fff" />
+          ) : (
+            <Icon name="zap" size={15} color="#fff" />
+          )}
+          <Text style={styles.searchBtnText}>
+            {submitting ? "Finding outfits..." : "Find My Outfit"}
+          </Text>
+          {!submitting && <Icon name="arrow-right" size={15} color="#fff" />}
+        </Pressable>
 
         {submitError ? (
           <View style={styles.errorBox}>
@@ -405,12 +412,12 @@ const styles = StyleSheet.create({
   eyebrow: { fontFamily: "Inter_600SemiBold", fontSize: 10, color: Colors.light.tint, letterSpacing: 2, textTransform: "uppercase", marginBottom: 6 },
   heroHeading: { fontFamily: "Inter_700Bold", fontSize: Platform.OS === "web" ? 32 : 28, color: Colors.light.text, lineHeight: Platform.OS === "web" ? 38 : 34, letterSpacing: -0.8, marginBottom: 6 },
   heroSub: { fontFamily: "Inter_400Regular", fontSize: 13, color: Colors.light.textSecondary, lineHeight: 19 },
-  searchBox: { backgroundColor: Colors.light.background, borderRadius: 20, borderWidth: 1.5, borderColor: Colors.light.border, marginBottom: 16, shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 20, elevation: 4 },
+  searchBox: { backgroundColor: Colors.light.background, borderRadius: 20, borderWidth: 1.5, borderColor: Colors.light.border, marginBottom: 12, shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 20, elevation: 4 },
   searchBoxFocused: { borderColor: Colors.light.tint, shadowOpacity: 0.12 },
-  searchInput: { fontFamily: "Inter_400Regular", fontSize: 15, color: Colors.light.text, padding: 16, minHeight: Platform.OS === "web" ? 100 : 86, textAlignVertical: "top", lineHeight: 22 },
-  searchFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 14, paddingTop: 4, borderTopWidth: 1, borderTopColor: Colors.light.borderLight },
+  searchInput: { fontFamily: "Inter_400Regular", fontSize: 15, color: Colors.light.text, padding: 16, minHeight: Platform.OS === "web" ? 100 : 90, textAlignVertical: "top", lineHeight: 22 },
+  searchFooter: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 12, paddingTop: 2, borderTopWidth: 1, borderTopColor: Colors.light.borderLight },
   charCount: { fontFamily: "Inter_400Regular", fontSize: 11, color: Colors.light.textTertiary },
-  searchBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.light.tint, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 50 },
+  searchBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.light.tint, paddingVertical: 14, borderRadius: 16, marginBottom: 12, shadowColor: Colors.light.tint, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 12, elevation: 6 },
   searchBtnDisabled: { backgroundColor: Colors.light.textTertiary },
   searchBtnPressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
   searchBtnText: { fontFamily: "Inter_600SemiBold", fontSize: 13, color: "#fff" },
