@@ -94,22 +94,26 @@ export async function generateOutfitStructures(
   ].join(",");
 
   const singleSchema = `{"outfitTitle":"Name of outfit","styleDescription":"One sentence style description","occasion":"Occasion type","targetProfile":"Who this is for","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"items":[${itemsExample}]}`;
-  const schema = isMulti ? `{"outfits":[${singleSchema}]}` : singleSchema;
+  // Show exactly outfitCount copies in the array so Claude understands N outfits are required
+  const multiItems = Array.from({ length: outfitCount }, () => singleSchema).join(",");
+  const schema = isMulti ? `{"outfits":[${multiItems}]}` : singleSchema;
 
   const t0 = Date.now();
   const msg = await anthropic.messages.create({
     model: "claude-haiku-4-5",
-    max_tokens: isMulti ? 2000 : 1200,
+    max_tokens: isMulti ? Math.max(2500, outfitCount * 1400) : 1200,
     system: `You are an Indian fashion stylist AI. Generate ${isMulti ? `exactly ${outfitCount} distinct` : "one"} outfit recommendation${isMulti ? "s" : ""}.
 
 STRICT RULES:
 - Return ONLY raw JSON, no markdown, no extra text
+- ${isMulti ? `The outfits array MUST contain exactly ${outfitCount} entries — no more, no less` : "Return exactly one outfit object"}
 - Every outfit MUST have exactly 3 items in the items array: id="top", id="bottom", id="footwear"
 - portalProducts must always be an empty array []
 - Keep each description under 10 words
 - All text must be plain ASCII (no special symbols)
+- Each outfit must be meaningfully different (different style, occasion, or colour palette)
 
-OUTPUT SCHEMA (copy this structure exactly):
+OUTPUT SCHEMA (copy this structure exactly, with ${isMulti ? outfitCount : "one"} outfit${isMulti ? "s" : ""}):
 ${schema}`,
     messages: [{ role: "user", content: `Generate ${isMulti ? `${outfitCount} outfits` : "one outfit"} for: ${prompt}` }],
   });
@@ -139,6 +143,15 @@ ${schema}`,
 // ─── Phase 2: Portal products (parallel with Phase 1) ────────────────────────
 // Claude outputs searchTerms only — server constructs URLs to avoid JSON issues.
 
+// Infer gender keyword from the user's prompt to include in search URLs.
+// Portal searches use "women" or "men" to filter to the right collection.
+function inferGenderKeyword(prompt: string): string {
+  const p = prompt.toLowerCase();
+  if (p.match(/\b(women|woman|female|girl|girls|her\b|she\b|ladies|lady|feminine)\b/)) return "women";
+  if (p.match(/\b(men|man|male|boy|boys|him\b|he\b|guys|gentleman|masculine)\b/)) return "men";
+  return "";
+}
+
 export async function generatePortalProducts(
   prompt: string,
   options: OutfitOptions
@@ -147,11 +160,16 @@ export async function generatePortalProducts(
   const validPortals = portals.filter((p) => PORTAL_URL_FORMATS[p]);
   const portalNames = validPortals.join(", ");
 
-  // Compact schema WITHOUT productUrl — server builds URL from searchTerms
-  const pSchema = `{"portal":"PORTAL_NAME","portalColor":"HEX_COLOR","productName":"Short product name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":180,"searchTerms":"2 to 5 search words","isBestBuy":false,"bestBuyReason":""}`;
+  const genderKeyword = inferGenderKeyword(prompt);
+  const genderInstruction = genderKeyword
+    ? `- searchTerms MUST start with "${genderKeyword}" (e.g. "${genderKeyword} white cotton kurta") — this ensures the correct gender collection opens`
+    : `- searchTerms should include gender if clear from context (e.g. "women casual kurti" or "men formal blazer")`;
 
-  // Token budget: ~120 tokens per product (no URL = smaller)
-  const maxTok = Math.min(validPortals.length * 3 * 120 + 300, 4000);
+  // Compact schema WITHOUT productUrl — server builds URL from searchTerms
+  const pSchema = `{"portal":"PORTAL_NAME","portalColor":"HEX_COLOR","productName":"Short product name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":180,"searchTerms":"gender + style + product keywords (4-7 words)","isBestBuy":false,"bestBuyReason":""}`;
+
+  // Token budget: ~130 tokens per product
+  const maxTok = Math.min(validPortals.length * 3 * 130 + 400, 4000);
 
   const t0 = Date.now();
   const msg = await anthropic.messages.create({
@@ -164,7 +182,8 @@ JSON RULES (critical — wrong format breaks everything):
 - Each category gets exactly ${validPortals.length} product entries (one per portal, in order: ${portalNames})
 - portalColor for each: ${validPortals.map((p) => `${p}: "${PORTAL_URL_FORMATS[p].color}"`).join(", ")}
 - productName: plain text, max 6 words, no currency symbols
-- searchTerms: 2-5 plain English words for searching this product (no URLs, no special chars)
+${genderInstruction}
+- searchTerms: 4-7 plain English words including gender, style, material, color (no URLs, no special chars)
 - price and originalPrice: integers only, no currency symbols
 - rating: one decimal float, reviewCount: integer
 - isBestBuy: true for one product per category only, false for the rest
@@ -185,11 +204,16 @@ EXACT OUTPUT FORMAT:
   const itemProducts = data.itemProducts ?? {};
 
   // Build productUrl server-side from searchTerms — eliminates all URL JSON issues
+  // Prepend gender keyword server-side as a safety net if Claude missed it
   for (const [_category, products] of Object.entries(itemProducts)) {
     for (const product of products as Record<string, unknown>[]) {
       const portalName = product.portal as string;
       const portalInfo = PORTAL_URL_FORMATS[portalName];
-      const terms = (product.searchTerms as string | undefined) ?? portalName;
+      let terms = (product.searchTerms as string | undefined) ?? portalName;
+      // Ensure gender is present in the search query
+      if (genderKeyword && !terms.toLowerCase().startsWith(genderKeyword)) {
+        terms = `${genderKeyword} ${terms}`;
+      }
       if (portalInfo) {
         product.productUrl = portalInfo.urlTemplate.replace("{query}", encodeURIComponent(terms));
       }

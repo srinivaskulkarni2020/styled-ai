@@ -67,7 +67,7 @@ async function generateImagesBackground(
 async function runJob(jobId: string, prompt: string, options: OutfitOptions): Promise<void> {
   const t0 = Date.now();
   try {
-    console.log(`[Job ${jobId}] Starting Phase 1 + Phase 2 in PARALLEL…`);
+    console.log(`[Job ${jobId}] Starting Phase 1 + Phase 2a in PARALLEL…`);
 
     const structurePromise = generateOutfitStructures(prompt, options);
     const productsPromise = generatePortalProducts(prompt, options).catch((err) => {
@@ -83,13 +83,22 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
       .set({ status: "done", outfits: outfits as unknown[] })
       .where(eq(outfitJobsTable.jobId, jobId));
 
-    // Phase 2a: products (already running in parallel)
+    // Phase 2b: start image generation NOW — in parallel with Phase 2a products.
+    // Images use outfit structure (top/bottom/footwear descriptions) from Phase 1,
+    // so no need to wait for Phase 2a. Saves ~6s of wait.
+    // Phase 2b reads from DB when saving, so it will include products if Phase 2a finished first.
+    generateImagesBackground(jobId, outfits, prompt).catch(console.error);
+
+    // Phase 2a: products (already running since T=0)
     const itemProducts = await productsPromise;
     console.log(`[Job ${jobId}] Phase 2a done in ${Date.now() - t0}ms`);
 
-    let finalOutfits = outfits;
     if (itemProducts && Object.keys(itemProducts).length > 0) {
-      finalOutfits = outfits.map((outfit) => {
+      // Read latest DB state to preserve any images Phase 2b may have already saved
+      const current = await db.select().from(outfitJobsTable).where(eq(outfitJobsTable.jobId, jobId)).limit(1);
+      const latestOutfits = (current[0]?.outfits ?? outfits) as Record<string, unknown>[];
+
+      const finalOutfits = latestOutfits.map((outfit) => {
         const items = (outfit.items as Record<string, unknown>[]) ?? [];
         return {
           ...outfit,
@@ -104,9 +113,6 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
         .where(eq(outfitJobsTable.jobId, jobId));
       console.log(`[Job ${jobId}] Products saved. Total elapsed: ${Date.now() - t0}ms`);
     }
-
-    // Phase 2b: image generation — fire and forget, does NOT block the response
-    generateImagesBackground(jobId, finalOutfits, prompt).catch(console.error);
 
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
