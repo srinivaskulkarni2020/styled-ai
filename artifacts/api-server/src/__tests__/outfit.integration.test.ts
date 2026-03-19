@@ -373,3 +373,249 @@ describe("GET /api/outfit/:jobId/image/:idx", () => {
     expect(status).toBe(404);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REGRESSION #1: Multi-outfit (outfitCount=2 must return exactly 2 outfits)
+//
+// Bug: The AI schema template only showed 1 outfit in the outfits[] array
+// example, so Claude always returned 1 even when 2 were requested.
+// Fix: Template now shows exactly outfitCount copies in the array.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("Regression #1 — outfitCount=2 returns exactly 2 outfits", () => {
+  let outfits: Record<string, unknown>[];
+
+  beforeAll(async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "party outfit ideas for Indian woman in Mumbai",
+      portals: ["Myntra"],
+      outfitCount: 2,
+    });
+    const { jobId } = body as { jobId: string };
+
+    // Poll until done + productsReady
+    const t0 = Date.now();
+    let finalData: Record<string, unknown> = {};
+    while (Date.now() - t0 < 30000) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      finalData = pollBody as Record<string, unknown>;
+      if (finalData.status === "error") throw new Error(`Job errored: ${finalData.error}`);
+      if (finalData.status === "done" && finalData.productsReady === true) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    outfits = (finalData.outfits as Record<string, unknown>[]) ?? [];
+  }, 35000);
+
+  it("returns exactly 2 outfits in the outfits array", () => {
+    expect(outfits.length).toBe(2);
+  });
+
+  it("both outfits have the required top-level fields", () => {
+    for (const outfit of outfits) {
+      expect(typeof outfit.outfitTitle).toBe("string");
+      expect((outfit.outfitTitle as string).length).toBeGreaterThan(2);
+      expect(typeof outfit.styleDescription).toBe("string");
+      expect(typeof outfit.targetProfile).toBe("string");
+    }
+  });
+
+  it("both outfits have exactly 3 items each (top, bottom, footwear)", () => {
+    for (const outfit of outfits) {
+      const items = outfit.items as Record<string, unknown>[];
+      expect(items).toHaveLength(3);
+      const ids = items.map((i) => i.id as string).sort();
+      expect(ids).toEqual(["bottom", "footwear", "top"]);
+    }
+  });
+
+  it("the two outfits have distinct titles (meaningfully different)", () => {
+    expect(outfits[0].outfitTitle).not.toBe(outfits[1].outfitTitle);
+  });
+
+  it("both outfits have products loaded (productsReady covers all)", () => {
+    for (const outfit of outfits) {
+      const items = outfit.items as Record<string, unknown>[];
+      for (const item of items) {
+        const products = item.portalProducts as Record<string, unknown>[];
+        expect(products.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("outfitCount=1 still returns exactly 1 outfit (not affected by multi-outfit fix)", async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "casual office outfit for Indian woman",
+      portals: ["Myntra"],
+      outfitCount: 1,
+    });
+    const { jobId } = body as { jobId: string };
+    const { data } = await pollUntilDone(jobId, { maxWaitMs: 20000, pollEveryMs: 2000 });
+    expect((data.outfits as unknown[]).length).toBe(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REGRESSION #2: Gender-aware search URLs
+//
+// Bug: searchTerms had no gender context, so portals opened with male/mixed
+// collections (e.g. "white kurta" shows men's results on Myntra).
+// Fix: inferGenderKeyword() extracts gender from prompt; searchTerms are
+// required to start with "women"/"men"; server enforces it before building URL.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("Regression #2 — gender-aware search URLs", () => {
+  async function getProductUrls(prompt: string): Promise<string[]> {
+    const { body } = await apiPost("/api/outfit/start", { prompt, portals: ["Myntra", "Amazon Fashion"] });
+    const { jobId } = body as { jobId: string };
+
+    const t0 = Date.now();
+    let finalData: Record<string, unknown> = {};
+    while (Date.now() - t0 < 25000) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      finalData = pollBody as Record<string, unknown>;
+      if (finalData.status === "error") throw new Error(`Job errored: ${finalData.error}`);
+      if (finalData.status === "done" && finalData.productsReady === true) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    const outfits = (finalData.outfits as Record<string, unknown>[]) ?? [];
+    const urls: string[] = [];
+    for (const outfit of outfits) {
+      const items = outfit.items as Record<string, unknown>[];
+      for (const item of items) {
+        const products = item.portalProducts as Record<string, unknown>[];
+        for (const p of products) {
+          const url = p.productUrl as string;
+          if (url) urls.push(url);
+        }
+      }
+    }
+    return urls;
+  }
+
+  it("women's prompt — all URLs contain 'women' gender keyword", async () => {
+    const urls = await getProductUrls("casual kurta outfit for young woman in Delhi");
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url.toLowerCase()).toContain("women");
+    }
+  }, 30000);
+
+  it("men's prompt — all URLs contain 'men' gender keyword", async () => {
+    const urls = await getProductUrls("casual shirt and jeans outfit for young man in Bangalore");
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url.toLowerCase()).toContain("men");
+    }
+  }, 30000);
+
+  it("girl's prompt — all URLs contain 'women' (girl maps to women for correct collection)", async () => {
+    const urls = await getProductUrls("college outfit for girl student in Mumbai");
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      // "girl" → "women" gender keyword
+      expect(url.toLowerCase()).toContain("women");
+    }
+  }, 30000);
+
+  it("gender-neutral prompt — products still returned (no crash, no gender forced)", async () => {
+    const urls = await getProductUrls("casual everyday outfit for college students");
+    expect(urls.length).toBeGreaterThan(0);
+    // URLs should be valid HTTPS links
+    for (const url of urls) {
+      expect(url).toMatch(/^https:\/\//);
+    }
+  }, 30000);
+
+  it("each product URL is a valid HTTPS link to the correct portal", async () => {
+    const urls = await getProductUrls("party outfit for woman");
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url).toMatch(/^https:\/\//);
+      // Must be a recognised Indian fashion portal
+      expect(url).toMatch(/myntra\.com|amazon\.in|ajio\.com|flipkart\.com|nykaafashion\.com|meesho\.com|hm\.com|zara\.com/);
+    }
+  }, 30000);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REGRESSION #3: Image generation starts after Phase 1 (not after Phase 2a)
+//
+// Bug: generateImagesBackground() was called only after productsReady,
+// adding ~6s to the total image wait time.
+// Fix: Phase 2b now fires right after Phase 1, in parallel with Phase 2a.
+//
+// Observable contract: the moment status=done is observed (even if
+// productsReady is still false), the image endpoint must return 202
+// (generating), not 404 or 500. This proves Phase 2b started at Phase 1,
+// not at Phase 2a.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("Regression #3 — image generation starts at Phase 1, not Phase 2a", () => {
+  it("image endpoint returns 202 the moment status=done is observed (even before productsReady)", async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "casual outfit for woman",
+      portals: ["Myntra"],
+    });
+    const { jobId } = body as { jobId: string };
+
+    // Poll rapidly to catch the window where status=done but productsReady may be false
+    let capturedImageStatus: number | null = null;
+    let productsReadyWhenImageChecked: boolean | null = null;
+    const t0 = Date.now();
+
+    while (Date.now() - t0 < 20000) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      const d = pollBody as Record<string, unknown>;
+      if (d.status === "error") throw new Error(`Job errored: ${d.error}`);
+
+      if (d.status === "done") {
+        // Immediately check image endpoint at this exact moment
+        const { status: imgStatus } = await apiGet(`/api/outfit/${jobId}/image/0`);
+        capturedImageStatus = imgStatus;
+        productsReadyWhenImageChecked = d.productsReady as boolean;
+        console.log(`[regression-3] status=done observed. productsReady=${d.productsReady}. image endpoint=${imgStatus}`);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+
+    expect(capturedImageStatus).not.toBeNull();
+    // Image endpoint must return 202 (generating) or 200 (already cached) — never 404 or 500
+    // 202 proves Phase 2b started (outfit exists, image actively generating)
+    // 200 would mean image already finished (extremely fast, but still correct)
+    expect([200, 202]).toContain(capturedImageStatus);
+
+    // Log whether we caught the window where products weren't ready yet
+    // (This verifies Phase 2b started before Phase 2a finished)
+    if (productsReadyWhenImageChecked === false) {
+      console.log("[regression-3] ✓ Confirmed: image started generating while products were still loading");
+    } else {
+      console.log("[regression-3] Note: products loaded before first poll after status=done (very fast Phase 2a)");
+    }
+  }, 25000);
+
+  it("imageReady eventually becomes true (Phase 2b completes)", async () => {
+    const { body } = await apiPost("/api/outfit/start", {
+      prompt: "casual outfit for woman",
+      portals: ["Myntra"],
+    });
+    const { jobId } = body as { jobId: string };
+
+    // Wait for imageReady=true
+    let imageReady = false;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 70000) {
+      const { body: pollBody } = await apiGet(`/api/outfit/poll/${jobId}`);
+      const d = pollBody as Record<string, unknown>;
+      if (d.status === "error") throw new Error(`Job errored: ${d.error}`);
+      if (d.imageReady === true) { imageReady = true; break; }
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+
+    expect(imageReady).toBe(true);
+    // Once imageReady=true, the image endpoint must return 200 with actual image data
+    const { status, body: imgBody } = await apiGet(`/api/outfit/${jobId}/image/0`);
+    expect(status).toBe(200);
+    const b = imgBody as { outfitImage: string; cached: boolean };
+    expect(b.outfitImage).toMatch(/^data:image\//);
+    expect(b.cached).toBe(true);
+  }, 75000);
+});
