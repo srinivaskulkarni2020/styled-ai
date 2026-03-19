@@ -22,30 +22,24 @@ export interface OutfitOptions {
 
 function parseJSON(text: string): unknown {
   let t = text.trim();
-  // Strip markdown code fences
   if (t.startsWith("```")) {
     t = t.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "").trim();
   }
-  // Try direct parse
   try {
     return JSON.parse(t);
   } catch {
-    // Try extracting the outermost {...} block
     const m = t.match(/\{[\s\S]*\}/);
     if (m) {
       try {
         return JSON.parse(m[0]);
       } catch {
-        // Try fixing common Claude JSON issues:
-        // 1. Trailing commas before ] or }
-        // 2. Single quotes instead of double quotes (unlikely but possible)
-        let fixed = m[0]
-          .replace(/,\s*([\]}])/g, "$1") // remove trailing commas
-          .replace(/[\u0000-\u001F]/g, " "); // remove control chars
+        const fixed = m[0]
+          .replace(/,\s*([\]}])/g, "$1")
+          .replace(/[\u0000-\u001F]/g, " ");
         try {
           return JSON.parse(fixed);
         } catch (e) {
-          console.error("[parseJSON] Could not parse after fixes. Text snippet:", t.slice(0, 300));
+          console.error("[parseJSON] Failed. Raw snippet:", t.slice(0, 400));
           throw new Error(`JSON parse failed: ${e}`);
         }
       }
@@ -54,8 +48,8 @@ function parseJSON(text: string): unknown {
   }
 }
 
-// ─── Phase 1: Outfit structure (fast ~4-6s) ───────────────────────────────────
-// Small output (≤800 tokens), runs in PARALLEL with Phase 2.
+// ─── Phase 1: Outfit structure ────────────────────────────────────────────────
+// Shows all 3 items in the example so Claude understands the required count.
 
 export async function generateOutfitStructures(
   prompt: string,
@@ -64,33 +58,57 @@ export async function generateOutfitStructures(
   const { outfitCount, budgetMin, budgetMax } = options;
   const isMulti = outfitCount > 1;
 
-  const singleSchema = `{"outfitTitle":"string","styleDescription":"1-2 sentences","occasion":"string","targetProfile":"string","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"items":[{"id":"top","category":"string","description":"specific item","color":"color","whyRecommended":"why","portalProducts":[]}]}`;
+  const itemsExample = [
+    `{"id":"top","category":"Top","description":"specific top description","color":"color name","whyRecommended":"reason","portalProducts":[]}`,
+    `{"id":"bottom","category":"Bottom","description":"specific bottom description","color":"color name","whyRecommended":"reason","portalProducts":[]}`,
+    `{"id":"footwear","category":"Footwear","description":"specific footwear description","color":"color name","whyRecommended":"reason","portalProducts":[]}`,
+  ].join(",");
+
+  const singleSchema = `{"outfitTitle":"Name of outfit","styleDescription":"One sentence style description","occasion":"Occasion type","targetProfile":"Who this is for","totalBudgetMin":${budgetMin || 2000},"totalBudgetMax":${budgetMax || 8000},"items":[${itemsExample}]}`;
   const schema = isMulti ? `{"outfits":[${singleSchema}]}` : singleSchema;
 
   const t0 = Date.now();
   const msg = await anthropic.messages.create({
     model: "claude-haiku-4-5",
-    max_tokens: isMulti ? 1600 : 800,
-    system: `You are an Indian fashion stylist AI. Generate ${isMulti ? `exactly ${outfitCount} distinct` : "one"} outfit${isMulti ? "s" : ""}.
-RULES: Return ONLY raw JSON. Exactly 3 items per outfit with ids: "top", "bottom", "footwear". Leave portalProducts as []. Keep descriptions under 10 words each.
-OUTPUT SCHEMA: ${schema}`,
-    messages: [{ role: "user", content: `${isMulti ? `Exactly ${outfitCount} outfits` : "One outfit"} for: ${prompt}` }],
+    max_tokens: isMulti ? 2000 : 1200,
+    system: `You are an Indian fashion stylist AI. Generate ${isMulti ? `exactly ${outfitCount} distinct` : "one"} outfit recommendation${isMulti ? "s" : ""}.
+
+STRICT RULES:
+- Return ONLY raw JSON, no markdown, no extra text
+- Every outfit MUST have exactly 3 items in the items array: id="top", id="bottom", id="footwear"
+- portalProducts must always be an empty array []
+- Keep each description under 10 words
+- All text must be plain ASCII (no special symbols)
+
+OUTPUT SCHEMA (copy this structure exactly):
+${schema}`,
+    messages: [{ role: "user", content: `Generate ${isMulti ? `${outfitCount} outfits` : "one outfit"} for: ${prompt}` }],
   });
   console.log(`[AI] Structure done in ${Date.now() - t0}ms`);
 
   const block = msg.content[0];
   if (block.type !== "text") throw new Error("Unexpected response type");
 
+  console.log(`[AI] Structure raw (first 200 chars):`, block.text.slice(0, 200));
+
   const data = parseJSON(block.text) as Record<string, unknown>;
+
+  // Handle multi-outfit wrapper
   if (isMulti && "outfits" in data && Array.isArray(data.outfits)) {
     return data.outfits as Record<string, unknown>[];
   }
-  return [data];
+
+  // Ensure items is always an array with all 3 IDs
+  const outfit = data as Record<string, unknown>;
+  if (!Array.isArray(outfit.items) || (outfit.items as unknown[]).length === 0) {
+    console.warn("[AI] Structure missing items array — outfit:", JSON.stringify(outfit).slice(0, 200));
+  }
+
+  return [outfit];
 }
 
-// ─── Phase 2: Portal products (runs in PARALLEL with Phase 1) ────────────────
-// Uses the user's prompt directly — starts at t=0, doesn't need Phase 1 output.
-// Returns itemProducts keyed by "top" | "bottom" | "footwear".
+// ─── Phase 2: Portal products (parallel with Phase 1) ────────────────────────
+// Claude outputs searchTerms only — server constructs URLs to avoid JSON issues.
 
 export async function generatePortalProducts(
   prompt: string,
@@ -98,44 +116,34 @@ export async function generatePortalProducts(
 ): Promise<Record<string, unknown[]>> {
   const { portals, minRating, budgetMin, budgetMax } = options;
   const validPortals = portals.filter((p) => PORTAL_URL_FORMATS[p]);
+  const portalNames = validPortals.join(", ");
 
-  const portalLines = validPortals
-    .map((p) => {
-      const info = PORTAL_URL_FORMATS[p];
-      return `- "${p}" color:"${info.color}" url:${info.urlTemplate.replace("{query}", "TERMS")}`;
-    })
-    .join("\n");
+  // Compact schema WITHOUT productUrl — server builds URL from searchTerms
+  const pSchema = `{"portal":"PORTAL_NAME","portalColor":"HEX_COLOR","productName":"Short product name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":180,"searchTerms":"2 to 5 search words","isBestBuy":false,"bestBuyReason":""}`;
 
-  // Compact product schema — lean fields to minimise token count
-  const pSchema = `{"portal":"NAME","portalColor":"HEX","productName":"Brand Item Name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":180,"productUrl":"URL","isBestBuy":false,"bestBuyReason":""}`;
-
-  // Token budget: ~160 tokens per product × 3 items × portals, plus 400 overhead
-  const maxTok = Math.min(validPortals.length * 3 * 160 + 400, 5000);
+  // Token budget: ~120 tokens per product (no URL = smaller)
+  const maxTok = Math.min(validPortals.length * 3 * 120 + 300, 4000);
 
   const t0 = Date.now();
   const msg = await anthropic.messages.create({
     model: "claude-haiku-4-5",
     max_tokens: maxTok,
-    system: `You are an Indian fashion shopping assistant. For a style request, generate product links for top, bottom, and footwear.
+    system: `You are an Indian fashion shopping assistant. For a style request, list products for top, bottom, and footwear from: ${portalNames}.
 
-PORTALS (replace TERMS with URL-encoded search terms, ASCII only, no spaces):
-${portalLines}
+JSON RULES (critical — wrong format breaks everything):
+- Return ONLY raw JSON, no markdown
+- Each category gets exactly ${validPortals.length} product entries (one per portal, in order: ${portalNames})
+- portalColor for each: ${validPortals.map((p) => `${p}: "${PORTAL_URL_FORMATS[p].color}"`).join(", ")}
+- productName: plain text, max 6 words, no currency symbols
+- searchTerms: 2-5 plain English words for searching this product (no URLs, no special chars)
+- price and originalPrice: integers only, no currency symbols
+- rating: one decimal float, reviewCount: integer
+- isBestBuy: true for one product per category only, false for the rest
+- bestBuyReason: max 6 words or empty string
 
-CRITICAL JSON RULES — failure to follow will break the app:
-- Return ONLY raw JSON, absolutely no markdown or code fences
-- All string values must use double quotes, properly escaped
-- productUrl must be a valid URL string with no unescaped quotes or special chars
-- productName must be plain ASCII text only (no ₹ or special symbols)
-- brand must be plain ASCII text only
-- Each of top/bottom/footwear gets exactly ${validPortals.length} product objects (one per portal)
-- Prices are plain numbers (no currency symbols): price and originalPrice as integers
-- rating is a float (e.g. 4.3), reviewCount is an integer
-- Mark isBestBuy:true on the single best-value option per category
-- bestBuyReason: short plain text, max 8 words, empty string if not best buy
+Budget per item: INR ${budgetMin || 500}–${budgetMax || 15000}, minimum rating: ${minRating}
 
-Budget per item: INR ${budgetMin || 500}–${budgetMax || 15000}, minimum rating ${minRating}
-
-OUTPUT FORMAT (exact structure required):
+EXACT OUTPUT FORMAT:
 {"itemProducts":{"top":[${pSchema}],"bottom":[${pSchema}],"footwear":[${pSchema}]}}`,
     messages: [{ role: "user", content: `Style request: "${prompt}"` }],
   });
@@ -145,10 +153,24 @@ OUTPUT FORMAT (exact structure required):
   if (block.type !== "text") throw new Error("Products unexpected response");
 
   const data = parseJSON(block.text) as { itemProducts?: Record<string, unknown[]> };
-  return data.itemProducts ?? {};
+  const itemProducts = data.itemProducts ?? {};
+
+  // Build productUrl server-side from searchTerms — eliminates all URL JSON issues
+  for (const [_category, products] of Object.entries(itemProducts)) {
+    for (const product of products as Record<string, unknown>[]) {
+      const portalName = product.portal as string;
+      const portalInfo = PORTAL_URL_FORMATS[portalName];
+      const terms = (product.searchTerms as string | undefined) ?? portalName;
+      if (portalInfo) {
+        product.productUrl = portalInfo.urlTemplate.replace("{query}", encodeURIComponent(terms));
+      }
+    }
+  }
+
+  return itemProducts;
 }
 
-// ─── Image generation (on-demand only, NOT called in auto pipeline) ───────────
+// ─── Image generation (on-demand only) ───────────────────────────────────────
 
 export async function generateOutfitImage(imagePrompt: string): Promise<string | null> {
   try {
