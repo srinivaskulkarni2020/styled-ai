@@ -32,8 +32,13 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
     console.log(`[Job ${jobId}] Starting Phase 1 (structure) + Phase 2 (products) in PARALLEL…`);
 
     // ── Launch BOTH calls simultaneously ─────────────────────────────────────
+    // IMPORTANT: attach .catch() immediately so rejection is never "unhandled"
+    // even if structure finishes first and we haven't awaited productsPromise yet.
     const structurePromise = generateOutfitStructures(prompt, options);
-    const productsPromise = generatePortalProducts(prompt, options);
+    const productsPromise = generatePortalProducts(prompt, options).catch((err) => {
+      console.error(`[Job ${jobId}] Products error:`, err);
+      return {} as Record<string, unknown[]>;
+    });
 
     // ── Phase 1 completes first (~4-6s) — mark done so client can render ─────
     const outfits = await structurePromise;
@@ -45,10 +50,7 @@ async function runJob(jobId: string, prompt: string, options: OutfitOptions): Pr
       .where(eq(outfitJobsTable.jobId, jobId));
 
     // ── Phase 2 products complete shortly after (~2-6s after Phase 1) ────────
-    const itemProducts = await productsPromise.catch((err) => {
-      console.error(`[Job ${jobId}] Products error:`, err);
-      return {} as Record<string, unknown[]>;
-    });
+    const itemProducts = await productsPromise; // .catch already attached above
     console.log(`[Job ${jobId}] Phase 2 done in ${Date.now() - t0}ms. Merging products…`);
 
     if (itemProducts && Object.keys(itemProducts).length > 0) {

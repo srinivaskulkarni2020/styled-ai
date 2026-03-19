@@ -22,15 +22,35 @@ export interface OutfitOptions {
 
 function parseJSON(text: string): unknown {
   let t = text.trim();
+  // Strip markdown code fences
   if (t.startsWith("```")) {
-    t = t.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "");
+    t = t.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "").trim();
   }
+  // Try direct parse
   try {
     return JSON.parse(t);
   } catch {
+    // Try extracting the outermost {...} block
     const m = t.match(/\{[\s\S]*\}/);
-    if (m) return JSON.parse(m[0]);
-    throw new Error("No valid JSON in AI response");
+    if (m) {
+      try {
+        return JSON.parse(m[0]);
+      } catch {
+        // Try fixing common Claude JSON issues:
+        // 1. Trailing commas before ] or }
+        // 2. Single quotes instead of double quotes (unlikely but possible)
+        let fixed = m[0]
+          .replace(/,\s*([\]}])/g, "$1") // remove trailing commas
+          .replace(/[\u0000-\u001F]/g, " "); // remove control chars
+        try {
+          return JSON.parse(fixed);
+        } catch (e) {
+          console.error("[parseJSON] Could not parse after fixes. Text snippet:", t.slice(0, 300));
+          throw new Error(`JSON parse failed: ${e}`);
+        }
+      }
+    }
+    throw new Error("No valid JSON block found in AI response");
   }
 }
 
@@ -89,26 +109,34 @@ export async function generatePortalProducts(
   // Compact product schema — lean fields to minimise token count
   const pSchema = `{"portal":"NAME","portalColor":"HEX","productName":"Brand Item Name","brand":"Brand","price":999,"originalPrice":1299,"discountPercent":23,"rating":4.3,"reviewCount":180,"productUrl":"URL","isBestBuy":false,"bestBuyReason":""}`;
 
-  // Token budget: ~100 tokens per product, plus 300 overhead
-  const maxTok = Math.min(validPortals.length * 3 * 100 + 300, 4000);
+  // Token budget: ~160 tokens per product × 3 items × portals, plus 400 overhead
+  const maxTok = Math.min(validPortals.length * 3 * 160 + 400, 5000);
 
   const t0 = Date.now();
   const msg = await anthropic.messages.create({
     model: "claude-haiku-4-5",
     max_tokens: maxTok,
-    system: `You are an Indian fashion shopping assistant. For a style request, generate portal product links for top, bottom, and footwear.
+    system: `You are an Indian fashion shopping assistant. For a style request, generate product links for top, bottom, and footwear.
 
-PORTALS (replace TERMS with URL-encoded search terms):
+PORTALS (replace TERMS with URL-encoded search terms, ASCII only, no spaces):
 ${portalLines}
 
-RULES:
-- Return ONLY raw JSON, no markdown
-- Each of top/bottom/footwear gets ${validPortals.length} product entries (one per portal)
-- Prices in INR, rating ≥ ${minRating}, budget ₹${budgetMin || 500}–₹${budgetMax || 15000} per item
-- Mark isBestBuy:true on the best-value option per category
-- Use short, descriptive productName (under 8 words)
+CRITICAL JSON RULES — failure to follow will break the app:
+- Return ONLY raw JSON, absolutely no markdown or code fences
+- All string values must use double quotes, properly escaped
+- productUrl must be a valid URL string with no unescaped quotes or special chars
+- productName must be plain ASCII text only (no ₹ or special symbols)
+- brand must be plain ASCII text only
+- Each of top/bottom/footwear gets exactly ${validPortals.length} product objects (one per portal)
+- Prices are plain numbers (no currency symbols): price and originalPrice as integers
+- rating is a float (e.g. 4.3), reviewCount is an integer
+- Mark isBestBuy:true on the single best-value option per category
+- bestBuyReason: short plain text, max 8 words, empty string if not best buy
 
-OUTPUT: {"itemProducts":{"top":[${pSchema}],"bottom":[...],"footwear":[...]}}`,
+Budget per item: INR ${budgetMin || 500}–${budgetMax || 15000}, minimum rating ${minRating}
+
+OUTPUT FORMAT (exact structure required):
+{"itemProducts":{"top":[${pSchema}],"bottom":[${pSchema}],"footwear":[${pSchema}]}}`,
     messages: [{ role: "user", content: `Style request: "${prompt}"` }],
   });
   console.log(`[AI] Products done in ${Date.now() - t0}ms`);

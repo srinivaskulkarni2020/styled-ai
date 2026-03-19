@@ -66,9 +66,9 @@ type JobData = {
 const LOADING_MSGS = [
   "Understanding your style...",
   "Building your outfit plan...",
-  "Scanning Myntra for matches...",
-  "Browsing Amazon Fashion...",
-  "Filtering 4-star products...",
+  "Scanning selected portals...",
+  "Matching items to your budget...",
+  "Filtering top-rated products...",
   "Almost there...",
 ];
 
@@ -433,7 +433,7 @@ const itemStyles = StyleSheet.create({
   },
 });
 
-function LoadingScreen({ prompt }: { prompt: string }) {
+function LoadingScreen({ prompt, elapsed }: { prompt: string; elapsed: number }) {
   const [msgIndex, setMsgIndex] = useState(0);
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
@@ -457,6 +457,7 @@ function LoadingScreen({ prompt }: { prompt: string }) {
       <Text style={loadingStyles.prompt} numberOfLines={2}>
         &ldquo;{prompt}&rdquo;
       </Text>
+      <Text style={loadingStyles.timer}>{elapsed}s</Text>
     </View>
   );
 }
@@ -482,6 +483,12 @@ const loadingStyles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 20,
   },
+  timer: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+    color: Colors.light.textTertiary,
+    letterSpacing: 0.5,
+  },
 });
 
 export default function ResultsScreen() {
@@ -492,10 +499,24 @@ export default function ResultsScreen() {
   const [activeTab, setActiveTab] = useState(0);
   const [outfitImages, setOutfitImages] = useState<Record<number, string>>({});
   const [generatingImage, setGeneratingImage] = useState<Record<number, boolean>>({});
+  const [elapsed, setElapsed] = useState(0);
+  const [totalTime, setTotalTime] = useState<number | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const productsPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startTimeRef = useRef(Date.now());
 
   const isWeb = Platform.OS === "web";
+
+  // Elapsed timer — ticks every second while loading
+  useEffect(() => {
+    timerRef.current = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
+    }, 1000);
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, []);
 
   // Main status poll (every 3s until done/error)
   useEffect(() => {
@@ -509,6 +530,9 @@ export default function ResultsScreen() {
         setJob(data);
         if (data.status === "done" || data.status === "error") {
           if (pollRef.current) clearInterval(pollRef.current);
+          if (timerRef.current) clearInterval(timerRef.current);
+          const secs = Math.round((Date.now() - startTimeRef.current) / 100) / 10;
+          setTotalTime(secs);
           if (data.status === "done") {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           }
@@ -589,44 +613,52 @@ export default function ResultsScreen() {
         >
           <Icon name="arrow-left" size={20} color={Colors.light.text} />
         </Pressable>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, gap: 4 }}>
           {job?.status === "done" && currentOutfit ? (
-            outfits.length > 1 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ flexGrow: 0 }}
-              >
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  {outfits.map((o, i) => (
-                    <Pressable
-                      key={i}
-                      onPress={() => {
-                        setActiveTab(i);
-                        Haptics.selectionAsync();
-                      }}
-                      style={[
-                        resultStyles.tabPill,
-                        activeTab === i && resultStyles.tabPillActive,
-                      ]}
-                    >
-                      <Text
+            <>
+              {outfits.length > 1 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0 }}
+                >
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    {outfits.map((o, i) => (
+                      <Pressable
+                        key={i}
+                        onPress={() => {
+                          setActiveTab(i);
+                          Haptics.selectionAsync();
+                        }}
                         style={[
-                          resultStyles.tabPillText,
-                          activeTab === i && resultStyles.tabPillTextActive,
+                          resultStyles.tabPill,
+                          activeTab === i && resultStyles.tabPillActive,
                         ]}
                       >
-                        Look {i + 1}
-                      </Text>
-                    </Pressable>
-                  ))}
+                        <Text
+                          style={[
+                            resultStyles.tabPillText,
+                            activeTab === i && resultStyles.tabPillTextActive,
+                          ]}
+                        >
+                          Look {i + 1}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </ScrollView>
+              ) : (
+                <Text style={resultStyles.title} numberOfLines={1}>
+                  {currentOutfit.outfitTitle}
+                </Text>
+              )}
+              {totalTime !== null && (
+                <View style={resultStyles.timeBadge}>
+                  <Icon name="zap" size={9} color={Colors.light.success} />
+                  <Text style={resultStyles.timeBadgeText}>Found in {totalTime}s</Text>
                 </View>
-              </ScrollView>
-            ) : (
-              <Text style={resultStyles.title} numberOfLines={1}>
-                {currentOutfit.outfitTitle}
-              </Text>
-            )
+              )}
+            </>
           ) : (
             <Text style={resultStyles.titleMuted}>Generating outfit...</Text>
           )}
@@ -641,7 +673,7 @@ export default function ResultsScreen() {
 
       {/* Content */}
       {!job || job.status === "analyzing" ? (
-        <LoadingScreen prompt={prompt ?? ""} />
+        <LoadingScreen prompt={prompt ?? ""} elapsed={elapsed} />
       ) : job.status === "error" ? (
         <View style={resultStyles.errorContainer}>
           <Icon name="alert-circle" size={40} color={Colors.light.error} />
@@ -929,5 +961,16 @@ const resultStyles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     fontSize: 15,
     color: "#fff",
+  },
+  timeBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    alignSelf: "flex-start",
+  },
+  timeBadgeText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 11,
+    color: Colors.light.success,
   },
 });
